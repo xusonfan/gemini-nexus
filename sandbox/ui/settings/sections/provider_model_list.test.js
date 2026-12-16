@@ -242,6 +242,28 @@ describe('connection model presets', () => {
         expect(mark().src).toBe(routerIcon);
     });
 
+    it('辅助模型支持独立选择、搜索、手填和取消，不改变主模型列表', () => {
+        section.setData({ provider: 'openai', openaiModel: 'main', summaryModel: 'old' });
+        const list = document.getElementById('openai-model-options');
+        const search = document.getElementById('openai-model-search');
+        const button = (id) => list.querySelector(`button[value="${id}"]`);
+        expect(button('old').getAttribute('aria-pressed')).toBe('true');
+        section.modelEditor.receive({ ...request('openai'), ok: true, models: ['main', 'lite'] });
+        button('lite').click();
+        expect(section.getData()).toMatchObject({ openaiModel: 'main', summaryModel: 'lite' });
+        expect(list.querySelector('input[value="lite"]').checked).toBe(false);
+        expect(button('old').getAttribute('aria-pressed')).toBe('false');
+        type(search, 'lite');
+        expect(button('lite').getAttribute('aria-pressed')).toBe('true');
+        button('lite').click();
+        expect(section.getData().summaryModel).toBe('');
+        type(section.elements.summaryModelInput, 'lite');
+        expect(button('lite').getAttribute('aria-pressed')).toBe('true');
+        switchProvider('official');
+        switchProvider('openai');
+        expect(section.getData()).toMatchObject({ openaiModel: 'main', summaryModel: 'lite' });
+    });
+
     it('keeps a bounded view, filters all 5,000 results and supports keyboard navigation', () => {
         section.setData({ provider: 'openai' });
         const pending = request('openai');
@@ -250,7 +272,7 @@ describe('connection model presets', () => {
         const list = document.getElementById('openai-model-options');
         const search = document.getElementById('openai-model-search');
         expect(list.querySelectorAll('input').length).toBe(60);
-        list.querySelector('button').click();
+        list.querySelector(':scope > button').click();
         expect(document.activeElement.value).toBe('remote/60');
         const press = (key) =>
             document.activeElement.dispatchEvent(

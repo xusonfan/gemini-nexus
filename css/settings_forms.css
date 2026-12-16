@@ -420,9 +420,24 @@
     line-height: 1.5;
 }
 
-.model-editor-options button {
+.model-editor-options > button {
     width: 100%;
     margin: 3px 0;
+}
+
+.model-editor-choice {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.model-editor-choice .model-editor-option {
+    flex: 1;
+}
+
+.model-editor-choice .model-editor-selected {
+    flex-shrink: 0;
+    padding: 4px 7px;
 }
 
 .model-editor-option .model-mark img {

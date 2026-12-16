@@ -225,6 +225,27 @@ describe('SettingsController', () => {
         controller.close();
     });
 
+    it('单独选择辅助模型时只保存辅助模型 ID，重新打开后保留选中状态', async () => {
+        const controller = new SettingsController();
+        controller.updateConnectionSettings({
+            provider: 'openai',
+            openaiModel: 'main, lite',
+            openaiSelectedModel: 'main',
+        });
+        controller.open();
+        const selector = '#openai-model-options button[value="lite"]';
+        document.querySelector(selector).click();
+        await controller.view.handleSave();
+        expect(saveSettingsToStorage.mock.lastCall[0]).toMatchObject({
+            changedKeys: ['geminiSummaryModel'],
+            connection: { summaryModel: 'lite', openaiSelectedModel: 'main' },
+        });
+        controller.close();
+        controller.open();
+        expect(document.querySelector(selector).getAttribute('aria-pressed')).toBe('true');
+        controller.close();
+    });
+
     it('retains unsaved model IDs but only writes the local field after an external change', async () => {
         const controller = new SettingsController();
         controller.updateConnectionSettings({

@@ -344,6 +344,16 @@ describe('prepareManagedContext', () => {
         });
     });
 
+    it('压缩历史时优先使用独立的辅助模型', async () => {
+        await prepareManagedContext(
+            { sessionId: 'session-1', model: 'main' },
+            { provider: 'openai', contextRecentTurns: 2, summaryModel: 'lite', openaiModel: 'main' },
+            [user('问题一'), ai('回答一'), user('问题二'), ai('回答二')],
+            null
+        );
+        expect(sendOpenAIMessage.mock.lastCall[3].model).toBe('lite');
+    });
+
     it('compresses OpenAI-compatible history with configured model fallback and Responses API mode', async () => {
         const history = [user('old user'), ai('old ai'), user('recent user'), ai('recent ai')];
 

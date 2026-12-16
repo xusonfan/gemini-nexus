@@ -26,13 +26,14 @@ function parseIds(value) {
         .filter(Boolean);
 }
 
-function editorFields(prefix, input, baseUrl, apiKey) {
+function editorFields(prefix, input, baseUrl, apiKey, summaryModel = null) {
     if (!input) return null;
     const element = (suffix) => document.getElementById(`${prefix}-${suffix}`);
     return {
         input,
         baseUrl,
         apiKey,
+        summaryModel,
         presets: element('add-presets'),
         refresh: element('refresh-models'),
         status: element('model-list-status'),
@@ -65,6 +66,21 @@ function modelRow(provider, id, checked, source) {
     return row;
 }
 
+function withAuxiliaryChoice(row, id, selected) {
+    // 按钮放在勾选框的标签外，避免选择辅助模型时同时勾选主模型。
+    const wrapper = document.createElement('div');
+    wrapper.className = 'model-editor-choice';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'model-editor-selected';
+    button.value = id;
+    button.textContent = t('auxiliaryModel');
+    button.setAttribute('aria-label', `${t('auxiliaryModel')} ${id}`);
+    button.setAttribute('aria-pressed', String(id === selected));
+    wrapper.append(row, button);
+    return wrapper;
+}
+
 // The comma-separated field remains the form's source of truth. Remote results
 // and undo history live only in this editor, never in the saved settings.
 export class ModelListEditor {
@@ -80,7 +96,8 @@ export class ModelListEditor {
                 'openai',
                 elements.openaiModel,
                 elements.openaiBaseUrl,
-                elements.openaiApiKey
+                elements.openaiApiKey,
+                elements.summaryModelInput
             ),
             dedicated: editorFields(
                 'dedicated-api',
@@ -138,6 +155,20 @@ export class ModelListEditor {
 
     bind(form) {
         const { input, search, list, undo, refresh, presets, baseUrl, apiKey, selectedOnly } = form;
+        const { summaryModel } = form;
+        if (summaryModel) {
+            summaryModel.addEventListener('input', () => {
+                for (const button of list.querySelectorAll('.model-editor-choice button')) {
+                    button.setAttribute('aria-pressed', String(button.value === summaryModel.value.trim()));
+                }
+            });
+            list.addEventListener('click', (event) => {
+                const button = event.target.closest('.model-editor-choice button');
+                if (!button) return;
+                summaryModel.value = button.value === summaryModel.value.trim() ? '' : button.value;
+                summaryModel.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }
         selectedOnly.addEventListener('click', () => {
             selectedOnly.setAttribute('aria-pressed', String(!this.showSelectedOnly()));
             this.limit = PAGE_SIZE;
@@ -172,7 +203,7 @@ export class ModelListEditor {
         list.addEventListener('keydown', (event) => {
             if (event.target.type !== 'checkbox' || event.altKey || event.ctrlKey || event.metaKey)
                 return;
-            const row = event.target.closest('label');
+            const row = event.target.closest('.model-editor-choice') || event.target.closest('label');
             let next;
             if (event.key === 'ArrowDown') next = row.nextElementSibling;
             else if (event.key === 'ArrowUp') next = row.previousElementSibling || search;
@@ -268,13 +299,15 @@ export class ModelListEditor {
     }
 
     renderList() {
-        const { input, list, search } = this.form;
+        const { input, list, search, summaryModel } = this.form;
         const { remote, initial } = this.draft;
         const selected = new Set(parseIds(input.value));
+        const auxiliary = summaryModel?.value.trim();
         const query = search.value.trim().toLowerCase();
         const ids = this.showSelectedOnly()
             ? selected
             : new Set([...selected, ...remote, ...this.presets, ...initial]);
+        if (auxiliary && !this.showSelectedOnly()) ids.add(auxiliary);
         const rows = document.createDocumentFragment();
         let matches = 0;
         for (const id of ids) {
@@ -290,7 +323,8 @@ export class ModelListEditor {
                 : this.presets.has(id)
                   ? t('modelListPreset')
                   : t('modelListCustom');
-            rows.append(modelRow(this.provider, id, selected.has(id), source));
+            const row = modelRow(this.provider, id, selected.has(id), source);
+            rows.append(summaryModel ? withAuxiliaryChoice(row, id, auxiliary) : row);
         }
         if (!matches) {
             const empty = document.createElement('div');

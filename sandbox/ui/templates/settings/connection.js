@@ -110,6 +110,11 @@ export const ConnectionSettingsTemplate = `
                         </div>
                     </div>
                     ${modelFields('openai', 'data-i18n-placeholder="modelIdPlaceholder"')}
+                    <div class="setting-field settings-section-offset">
+                        <label for="summary-model-input" data-i18n="summaryModelId">Auxiliary model ID</label>
+                        <input type="text" id="summary-model-input" class="settings-input settings-full-input" data-i18n-placeholder="summaryModelIdPlaceholder" aria-describedby="summary-model-hint" spellcheck="false">
+                        <div id="summary-model-hint" class="settings-muted-text" data-i18n="auxiliaryModelHint">Choose a model for titles, follow-up suggestions and history summaries.</div>
+                    </div>
                     <div class="setting-field connection-thinking">
                         <label for="openai-thinking-level-select" data-i18n="thinkingLevel">Thinking Level</label>
                         <select id="openai-thinking-level-select" class="settings-input settings-select">
@@ -130,10 +135,6 @@ export const ConnectionSettingsTemplate = `
                             <h5><label for="openai-web-search-enabled" data-i18n="openaiWebSearch">OpenAI Web search</label></h5>
                         </div>
                         <input type="checkbox" id="openai-web-search-enabled" class="setting-toggle" />
-                    </div>
-                    <div class="setting-field settings-section-offset">
-                        <label for="summary-model-input" data-i18n="summaryModelId">Summary Model ID</label>
-                        <input type="text" id="summary-model-input" class="settings-input settings-full-input" data-i18n-placeholder="summaryModelIdPlaceholder">
                     </div>
                 </div>
 

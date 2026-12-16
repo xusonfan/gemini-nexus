@@ -333,15 +333,17 @@ export class RequestDispatcher {
     }
 
     async _handleOpenAIRequest(request, settings, files, onUpdate, signal) {
-        const targetModel = selectRequestModel(
-            [request.model, settings.selectedModel],
-            settings.openaiModel,
-            '',
-            { placeholderModels: [DEFAULT_OPENAI_MODEL] }
-        );
+        // 辅助模型可以独立于主模型列表，普通对话仍校验已选模型。
+        const auxiliaryModel = request.isAuxiliary && settings.summaryModel;
+        const targetModel =
+            auxiliaryModel && auxiliaryModel !== DEFAULT_OPENAI_MODEL
+                ? auxiliaryModel
+                : selectRequestModel([request.model, settings.selectedModel], settings.openaiModel, '', {
+                      placeholderModels: [DEFAULT_OPENAI_MODEL],
+                  });
 
         const config = createOpenAIConfig(settings, targetModel);
-        config.webSearch = settings.openaiWebSearch === true;
+        config.webSearch = !request.isAuxiliary && settings.openaiWebSearch === true;
         if (config.webSearch) {
             assertOpenAIWebSearchSupported(config.model, config.reasoningEffort);
             if (!config.useResponsesApi) {

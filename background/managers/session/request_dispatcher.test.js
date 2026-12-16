@@ -292,6 +292,22 @@ describe('RequestDispatcher response mapping', () => {
         );
     });
 
+    it('仅辅助请求使用独立的辅助模型，普通对话保持原有选择', async () => {
+        sendOpenAIMessage.mockResolvedValue({ text: '完成' });
+        const dispatcher = new RequestDispatcher({});
+        const settings = { provider: 'openai', openaiModel: 'main', summaryModel: 'lite' };
+        for (const isAuxiliary of [true, false]) {
+            await dispatcher.dispatch(
+                { text: '测试', model: 'lite', isAuxiliary },
+                settings,
+                [],
+                vi.fn(),
+                null
+            );
+            expect(sendOpenAIMessage.mock.lastCall[3].model).toBe(isAuxiliary ? 'lite' : 'main');
+        }
+    });
+
     it('falls back to configured OpenAI models when a stale request model is invalid', async () => {
         sendOpenAIMessage.mockResolvedValue({
             text: 'openai text',

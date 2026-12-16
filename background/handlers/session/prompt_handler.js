@@ -176,6 +176,7 @@ ${aiText}`;
                 {
                     text: prompt,
                     model: summaryModel,
+                    isAuxiliary: true,
                     provider,
                     systemInstruction:
                         'You are a helpful assistant that generates relevant follow-up questions.',
@@ -243,6 +244,7 @@ ${aiText}`;
                 {
                     text: prompt,
                     model: summaryModel,
+                    isAuxiliary: true,
                     provider: options.provider,
                     systemInstruction:
                         'You are a helpful assistant that summarizes conversation titles.',
