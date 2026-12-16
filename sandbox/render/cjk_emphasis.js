@@ -86,7 +86,10 @@ export function preprocessCjkEmphasis(src) {
         const lastChar = getPreviousCodePoint(src, index);
         const nextChar = index + 1 < src.length ? src.codePointAt(index + 1) : 0x20;
 
-        if (shouldInsertBoundary(lastChar, marker) && (isCjkChar(lastChar) || isCjkChar(nextChar))) {
+        if (
+            shouldInsertBoundary(lastChar, marker) &&
+            (isCjkChar(lastChar) || isCjkChar(nextChar))
+        ) {
             if (isCjkChar(lastChar) && output.at(-1) !== ZWS) {
                 output += ZWS;
             }
@@ -94,7 +97,10 @@ export function preprocessCjkEmphasis(src) {
 
         output += src[index];
 
-        if (shouldInsertBoundary(marker, nextChar) && (isCjkChar(lastChar) || isCjkChar(nextChar))) {
+        if (
+            shouldInsertBoundary(marker, nextChar) &&
+            (isCjkChar(lastChar) || isCjkChar(nextChar))
+        ) {
             if (isCjkChar(nextChar)) {
                 output += ZWS;
             }

@@ -180,7 +180,7 @@ export function createSessionRow(controller, session) {
     if (isGeneratingSession) {
         const spinner = document.createElement('span');
         spinner.className = 'history-generating-spinner';
-        spinner.title = t(isRetitling ? 'regeneratingTitle' : 'generating');
+        spinner.title = isRetitling ? t('regeneratingTitle') : t('generating');
         spinner.setAttribute('aria-label', spinner.title);
         sessionRow.appendChild(spinner);
     }

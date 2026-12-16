@@ -130,7 +130,9 @@
                     : `Gemini TTS authentication failed (${detail}). Sign in again at gemini.google.com and retry. Fell back to the system voice.`,
             customSelectionMore: isZh ? '更多自定义工具' : 'More custom tools',
             close: isZh ? '关闭' : 'Close',
-            pinWindow: isZh ? '固定弹窗（点击外部不关闭）' : 'Pin window (keep open when clicking outside)',
+            pinWindow: isZh
+                ? '固定弹窗（点击外部不关闭）'
+                : 'Pin window (keep open when clicking outside)',
             unpinWindow: isZh ? '取消固定' : 'Unpin window',
             expandWindow: isZh ? '展开弹窗' : 'Expand window',
             askPlaceholder: isZh ? '询问 Gemini...' : 'Ask Gemini...',

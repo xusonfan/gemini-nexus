@@ -159,7 +159,10 @@ export class ModelListEditor {
         if (summaryModel) {
             summaryModel.addEventListener('input', () => {
                 for (const button of list.querySelectorAll('.model-editor-choice button')) {
-                    button.setAttribute('aria-pressed', String(button.value === summaryModel.value.trim()));
+                    button.setAttribute(
+                        'aria-pressed',
+                        String(button.value === summaryModel.value.trim())
+                    );
                 }
             });
             list.addEventListener('click', (event) => {
@@ -203,7 +206,8 @@ export class ModelListEditor {
         list.addEventListener('keydown', (event) => {
             if (event.target.type !== 'checkbox' || event.altKey || event.ctrlKey || event.metaKey)
                 return;
-            const row = event.target.closest('.model-editor-choice') || event.target.closest('label');
+            const row =
+                event.target.closest('.model-editor-choice') || event.target.closest('label');
             let next;
             if (event.key === 'ArrowDown') next = row.nextElementSibling;
             else if (event.key === 'ArrowUp') next = row.previousElementSibling || search;

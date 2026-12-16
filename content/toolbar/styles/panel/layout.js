@@ -87,7 +87,7 @@
         .ask-window[data-dock="left"]::after { right: 3px; }
         .ask-window[data-dock="right"]::after { left: 3px; }
 
-        /* --- Collapsed (waiting for first token) --- */
+        /* 等待首次输出时仅显示标题栏。 */
         .ask-window.is-collapsed {
             width: auto !important;
             height: auto !important;

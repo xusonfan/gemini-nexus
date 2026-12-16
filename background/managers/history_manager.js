@@ -5,7 +5,7 @@ import {
     getImageAttachmentDataUrls,
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
-import { buildProvisionalSessionTitle } from '../../shared/session_title.js';
+import { buildProvisionalSessionTitle } from '../../shared/text/session_title.js';
 
 async function saveSessionsAndNotify(geminiSessions) {
     await chrome.storage.local.set({ geminiSessions });

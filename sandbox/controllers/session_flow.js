@@ -236,9 +236,9 @@ export class SessionFlowController {
             return;
         }
 
-        const statusKey =
-            request.status === 'empty' ? 'regenerateTitleEmpty' : 'regenerateTitleFailed';
-        this.ui.updateStatus?.(t(statusKey));
+        this.ui.updateStatus?.(
+            request.status === 'empty' ? t('regenerateTitleEmpty') : t('regenerateTitleFailed')
+        );
         setTimeout(() => this.ui.updateStatus?.(''), 2500);
     }
 

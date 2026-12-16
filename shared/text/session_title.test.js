@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-    buildProvisionalSessionTitle,
-    truncateSessionTitle,
-} from './session_title.js';
+import { buildProvisionalSessionTitle, truncateSessionTitle } from './session_title.js';
 
 describe('session_title helpers', () => {
     it('truncates long titles with an ellipsis', () => {

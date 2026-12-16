@@ -36,9 +36,7 @@
                 ? result.geminiCustomSelectionTools
                 : []
         );
-        toolbar?.setExplainPageContextEnabled?.(
-            result.geminiExplainPageContextEnabled !== false
-        );
+        toolbar?.setExplainPageContextEnabled?.(result.geminiExplainPageContextEnabled !== false);
     }
 
     function getStorageReadError() {

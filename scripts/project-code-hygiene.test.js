@@ -84,7 +84,15 @@ describe('project code hygiene', () => {
         expect(panelStyleIndex).not.toMatch(/\bconst\s+s\s*=/);
     });
 
-    it('does not keep content toolbar pin/dock state facades after removing the pin UI entry point', async () => {
+    it('固定按钮连接到浮窗状态，并移除未使用的停靠接口', async () => {
+        const template = await readProjectFile('content/toolbar/templates.js');
+        const events = await readProjectFile('content/toolbar/events.js');
+        const view = await readProjectFile('content/toolbar/view/index.js');
+        expect(template).toContain('id="btn-header-pin"');
+        expect(events).toContain("['headerPin', 'togglePin']");
+        expect(view).toContain('this.windowView.isPinned()');
+        expect(view).toContain('this.windowView.togglePinned()');
+
         const files = [
             'content/toolbar/controller.js',
             'content/toolbar/view/index.js',
@@ -94,7 +102,7 @@ describe('project code hygiene', () => {
 
         for (const file of files) {
             const source = await readProjectFile(file);
-            expect(source).not.toMatch(/\b(isPinned|togglePin|isDocked)\b/);
+            expect(source).not.toMatch(/\b(togglePin|isDocked)\b/);
         }
     });
 
@@ -124,10 +132,13 @@ describe('project code hygiene', () => {
         expect(settingsStyles).not.toContain('setting-panel-note');
     });
 
-    it('does not keep retired content toolbar icon constants', async () => {
+    it('固定按钮使用现有图标，移除已停用的图标', async () => {
         const icons = await readProjectFile('content/toolbar/icons.js');
+        const template = await readProjectFile('content/toolbar/templates.js');
 
-        expect(icons).not.toMatch(/\b(PIN|PIN_FILLED|BRAIN):/);
+        expect(icons).toMatch(/\bPIN:/);
+        expect(template).toContain('ICONS.PIN');
+        expect(icons).not.toMatch(/\b(PIN_FILLED|BRAIN):/);
     });
 
     it('keeps image preview styling in the toolbar style modules', async () => {

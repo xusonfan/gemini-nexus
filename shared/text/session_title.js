@@ -11,10 +11,7 @@ export function truncateSessionTitle(text, maxLength = DEFAULT_MAX_TITLE_LENGTH)
 
 function extractQuestionFromWrappedPrompt(text) {
     const normalized = String(text || '');
-    const patterns = [
-        /Question:\s*([\s\S]+)$/i,
-        /问题[：:]\s*([\s\S]+)$/,
-    ];
+    const patterns = [/Question:\s*([\s\S]+)$/i, /问题[：:]\s*([\s\S]+)$/];
     for (const pattern of patterns) {
         const match = normalized.match(pattern);
         if (match?.[1]?.trim()) return match[1].trim();

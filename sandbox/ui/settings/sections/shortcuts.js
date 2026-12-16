@@ -111,7 +111,10 @@ export class ShortcutsSection {
             );
         }
         if (this.elements.inputSnipCapture) {
-            this.elements.inputSnipCapture.value = displayShortcutValue(shortcuts.snipCapture, 'Alt+S');
+            this.elements.inputSnipCapture.value = displayShortcutValue(
+                shortcuts.snipCapture,
+                'Alt+S'
+            );
         }
     }
 

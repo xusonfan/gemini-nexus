@@ -117,7 +117,8 @@ export const translations = {
         summaryModelId: 'Auxiliary model ID',
         summaryModelIdPlaceholder: 'Leave blank to use the chat model',
         auxiliaryModel: 'Auxiliary',
-        auxiliaryModelHint: 'Choose a model for titles, follow-up suggestions and history summaries.',
+        auxiliaryModelHint:
+            'Choose a model for titles, follow-up suggestions and history summaries.',
         providerRouting: 'Provider Routing (JSON)',
         providerRoutingPlaceholder: '{"order":["openai"],"allow_fallbacks":true}',
         refreshModels: 'Refresh',
@@ -518,7 +519,8 @@ export const translations = {
         summaryModelId: '辅助模型 ID',
         summaryModelIdPlaceholder: '留空时使用当前对话模型',
         auxiliaryModel: '辅助',
-        auxiliaryModelHint: '用于生成标题、推荐追问和压缩历史对话。可在列表中点「辅助」选择，再点一次取消。',
+        auxiliaryModelHint:
+            '用于生成标题、推荐追问和压缩历史对话。可在列表中点「辅助」选择，再点一次取消。',
         providerRouting: 'Provider Routing（JSON）',
         providerRoutingPlaceholder: '{"order":["openai"],"allow_fallbacks":true}',
         refreshModels: '刷新',
@@ -587,8 +589,7 @@ export const translations = {
         imageToolsToggle: '显示图片工具按钮',
         imageToolsToggleDesc: '鼠标悬停在图片上时显示 AI 按钮。',
         explainPageContext: '解释时带网页上下文',
-        explainPageContextDesc:
-            '使用解释时自动包含当前网页内容；关闭后仍可按住 Shift 临时启用。',
+        explainPageContextDesc: '使用解释时自动包含当前网页内容；关闭后仍可按住 Shift 临时启用。',
         imageToolsBlacklist: '图片工具黑名单',
         imageToolsBlacklistDesc: '在匹配的网站上禁用图片悬浮工具按钮。',
         imageToolsBlacklistPlaceholder: 'github.com\n*.google.com\nexample.com/docs',

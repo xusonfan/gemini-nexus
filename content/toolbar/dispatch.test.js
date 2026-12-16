@@ -40,21 +40,24 @@ describe('ToolbarDispatcher', () => {
         [true, false, true],
         [false, false, false],
         [false, true, true],
-    ])('解释划词时按设置和 Shift 决定是否附带网页上下文（%s，%s）', async (enabled, shift, expected) => {
-        const controller = {
-            currentSelection: '选中文本',
-            explainPageContextEnabled: enabled,
-            inputManager: {},
-            ui: { getSelectedModel: () => 'auto' },
-            actions: { handleQuickAction: vi.fn() },
-        };
-        await new window.GeminiToolbarDispatcher(controller).dispatch('explain', {
-            modifiers: { shift },
-        });
-        expect(controller.actions.handleQuickAction.mock.lastCall[5]).toEqual({
-            includePageContext: expected,
-        });
-    });
+    ])(
+        '解释划词时按设置和 Shift 决定是否附带网页上下文（%s，%s）',
+        async (enabled, shift, expected) => {
+            const controller = {
+                currentSelection: '选中文本',
+                explainPageContextEnabled: enabled,
+                inputManager: {},
+                ui: { getSelectedModel: () => 'auto' },
+                actions: { handleQuickAction: vi.fn() },
+            };
+            await new window.GeminiToolbarDispatcher(controller).dispatch('explain', {
+                modifiers: { shift },
+            });
+            expect(controller.actions.handleQuickAction.mock.lastCall[5]).toEqual({
+                includePageContext: expected,
+            });
+        }
+    );
 
     it('dispatches image text translation through the image translate prompt', async () => {
         const rect = { left: 10, top: 20, width: 200, height: 120 };
@@ -273,7 +276,10 @@ describe('ToolbarDispatcher', () => {
             lastSessionId: null,
         };
 
-        await new window.GeminiToolbarDispatcher(controller).dispatch('submit_ask', 'What is this page?');
+        await new window.GeminiToolbarDispatcher(controller).dispatch(
+            'submit_ask',
+            'What is this page?'
+        );
 
         expect(controller.actions.handleSubmitAsk).toHaveBeenCalledWith(
             'What is this page?',

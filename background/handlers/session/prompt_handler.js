@@ -26,7 +26,7 @@ import {
     getDedicatedApiRuntimeSettings,
     isDedicatedApiProvider,
 } from '../../../shared/settings/dedicated_providers.js';
-import { truncateSessionTitle } from '../../../shared/session_title.js';
+import { truncateSessionTitle } from '../../../shared/text/session_title.js';
 
 // One free retry when the model narrates a browser step without tool JSON.
 const MAX_NARRATION_NUDGES = 1;

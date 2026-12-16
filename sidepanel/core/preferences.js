@@ -135,10 +135,14 @@ export function restoreBubbleClickAction(frame) {
 }
 
 export function restoreExplainPageContext(frame) {
-    restorePreference(['geminiExplainPageContextEnabled'], 'explain page context setting', (result) => {
-        frame.postMessage({
-            action: 'RESTORE_EXPLAIN_PAGE_CONTEXT',
-            payload: result.geminiExplainPageContextEnabled !== false,
-        });
-    });
+    restorePreference(
+        ['geminiExplainPageContextEnabled'],
+        'explain page context setting',
+        (result) => {
+            frame.postMessage({
+                action: 'RESTORE_EXPLAIN_PAGE_CONTEXT',
+                payload: result.geminiExplainPageContextEnabled !== false,
+            });
+        }
+    );
 }

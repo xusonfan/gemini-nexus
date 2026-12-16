@@ -29,9 +29,7 @@ describe('content toolbar markdown styles', () => {
         const css = window.GeminiStyles.Markdown;
         // Must follow the theme token — a hardcoded light-theme hex (e.g. #1f1f1f)
         // washes out against --gnx-bg / --gnx-inline-code-bg in dark mode.
-        expect(css).toMatch(
-            /\.markdown-body :not\(pre\) > code\s*{[^}]*color:\s*var\(--gnx-fg\)/s
-        );
+        expect(css).toMatch(/\.markdown-body :not\(pre\) > code\s*{[^}]*color:\s*var\(--gnx-fg\)/s);
         expect(css).not.toMatch(/\.markdown-body[^{]*code[^{]*{[^}]*color:\s*#1f1f1f/s);
     });
 });

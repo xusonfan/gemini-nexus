@@ -338,9 +338,14 @@ export class RequestDispatcher {
         const targetModel =
             auxiliaryModel && auxiliaryModel !== DEFAULT_OPENAI_MODEL
                 ? auxiliaryModel
-                : selectRequestModel([request.model, settings.selectedModel], settings.openaiModel, '', {
-                      placeholderModels: [DEFAULT_OPENAI_MODEL],
-                  });
+                : selectRequestModel(
+                      [request.model, settings.selectedModel],
+                      settings.openaiModel,
+                      '',
+                      {
+                          placeholderModels: [DEFAULT_OPENAI_MODEL],
+                      }
+                  );
 
         const config = createOpenAIConfig(settings, targetModel);
         config.webSearch = !request.isAuxiliary && settings.openaiWebSearch === true;
