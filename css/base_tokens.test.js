@@ -50,6 +50,53 @@ describe('base theme tokens', () => {
         expect(placeholderLight).not.toBe(tokenIn(rootBlock, 'text-primary'));
         expect(placeholderDark).not.toBe(tokenIn(darkBlock, 'text-primary'));
     });
+
+    it('keeps action labels, hints, and the selected model readable in both themes', async () => {
+        const baseCss = await readCss('base.css');
+        const themes = [
+            baseCss.match(/:root\s*{([^}]*)}/s)[1],
+            baseCss.match(/\[data-theme='dark'\]\s*{([^}]*)}/s)[1],
+        ];
+        for (const theme of themes) {
+            for (const [fg, bg] of [
+                ['on-primary', 'primary'],
+                ['on-primary', 'primary-hover'],
+                ['text-tertiary', 'bg-body'],
+                ['text-tertiary', 'bg-sidebar'],
+                ['text-tertiary', 'bg-modal'],
+                ['primary', 'btn-active-bg'],
+            ]) {
+                expect(
+                    contrast(tokenIn(theme, fg), tokenIn(theme, bg)),
+                    `${fg} on ${bg}`
+                ).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+    });
+
+    it('keeps semantic colors readable against their theme surfaces', async () => {
+        const baseCss = await readCss('base.css');
+
+        const rootBlock = baseCss.match(/:root\s*{([^}]*)}/s)?.[1] || '';
+        const darkBlock = baseCss.match(/\[data-theme='dark'\]\s*{([^}]*)}/s)?.[1] || '';
+
+        const bgBodyLight = tokenIn(rootBlock, 'bg-body');
+        const bgBodyDark = tokenIn(darkBlock, 'bg-body');
+
+        const dangerLight = tokenIn(rootBlock, 'danger');
+        const dangerDark = tokenIn(darkBlock, 'danger');
+        const successLight = tokenIn(rootBlock, 'success');
+        const successDark = tokenIn(darkBlock, 'success');
+        const warningLight = tokenIn(rootBlock, 'warning');
+        const warningDark = tokenIn(darkBlock, 'warning');
+
+        expect(contrast(dangerLight, bgBodyLight)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(dangerDark, bgBodyDark)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(successLight, bgBodyLight)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(successDark, bgBodyDark)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(warningLight, bgBodyLight)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(warningDark, bgBodyDark)).toBeGreaterThanOrEqual(4.5);
+    });
 });
 
 describe('code block header tokens', () => {
@@ -77,7 +124,7 @@ describe('code block header tokens', () => {
         // Light theme: solid tinted strip used by the scoped header override.
         expect(contrast(lightText, '#e9eef6')).toBeGreaterThanOrEqual(4.5);
         // Dark theme: 3% white veil over the dark --code-bg surface.
-        const darkHeaderBg = blendHex(0.03, '#ffffff', '#28292a');
+        const darkHeaderBg = blendHex(0.03, '#ffffff', tokenIn(darkBlock, 'code-bg'));
         expect(contrast(darkText, darkHeaderBg)).toBeGreaterThanOrEqual(4.5);
 
         // One theme brightening its surface must not drag the other down.

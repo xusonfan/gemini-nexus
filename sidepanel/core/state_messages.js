@@ -8,17 +8,18 @@ import {
     createConnectionSettingsPayload,
 } from '../../shared/settings/connection.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
+import { getWebModelLocks, WEB_AVAILABILITY_KEYS } from '../../shared/models/web_models.js';
 
-export const CONNECTION_STORAGE_KEY_SET = new Set(CONNECTION_STORAGE_KEYS);
+const CONNECTION_STORAGE_KEY_SET = new Set(CONNECTION_STORAGE_KEYS);
 
-export function createConnectionRestoreMessage(localStorageData) {
+function createConnectionRestoreMessage(localStorageData) {
     return {
         action: 'RESTORE_CONNECTION_SETTINGS',
         payload: createConnectionSettingsPayload(localStorageData),
     };
 }
 
-export function createContextRestorePayload(localStorageData) {
+function createContextRestorePayload(localStorageData) {
     return {
         mode: localStorageData.geminiContextMode || DEFAULT_CONTEXT_MODE,
         recentTurns: localStorageData.geminiContextRecentTurns || DEFAULT_CONTEXT_RECENT_TURNS,
@@ -27,6 +28,7 @@ export function createContextRestorePayload(localStorageData) {
 
 export function createInitialRestoreMessages(localStorageData, { theme, language, appVersion }) {
     const connectionSettings = createConnectionSettingsPayload(localStorageData);
+    const webModelLocks = getWebModelLocks(localStorageData);
 
     return {
         beforeTabContext: [
@@ -34,6 +36,9 @@ export function createInitialRestoreMessages(localStorageData, { theme, language
                 action: 'RESTORE_CONNECTION_SETTINGS',
                 payload: connectionSettings,
             },
+            ...(webModelLocks
+                ? [{ action: 'RESTORE_WEB_MODEL_LOCKS', payload: webModelLocks }]
+                : []),
             {
                 action: 'RESTORE_SIDEBAR_BEHAVIOR',
                 payload: localStorageData.geminiSidebarBehavior || 'auto',
@@ -99,8 +104,6 @@ export function createInitialRestoreMessages(localStorageData, { theme, language
                 action: 'RESTORE_APP_VERSION',
                 payload: appVersion,
             },
-        ],
-        afterPendingActions: [
             { action: 'RESTORE_LANGUAGE', payload: language },
             { action: 'RESTORE_THEME', payload: theme },
         ],
@@ -225,6 +228,13 @@ export function createLocalStorageRestoreMessages(localStorageData, changedKeys)
 
     if (changedKeys.some((key) => CONNECTION_STORAGE_KEY_SET.has(key))) {
         messages.push(createConnectionRestoreMessage(localStorageData));
+    }
+
+    if (WEB_AVAILABILITY_KEYS.some(hasChanged)) {
+        messages.push({
+            action: 'RESTORE_WEB_MODEL_LOCKS',
+            payload: getWebModelLocks(localStorageData),
+        });
     }
 
     return messages;

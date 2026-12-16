@@ -1,9 +1,7 @@
 export const AppearanceSettingsTemplate = `
 <div class="setting-group">
-    <h4 data-i18n="appearance">Appearance</h4>
-
     <div class="setting-panel">
-        <div class="setting-panel-grid setting-panel-grid-even">
+        <div class="setting-panel-grid">
             <label class="setting-field">
                 <span data-i18n="theme">Theme</span>
                 <select id="theme-select" class="settings-input settings-select">
@@ -26,7 +24,7 @@ export const AppearanceSettingsTemplate = `
 
     <div class="setting-panel setting-panel-row">
         <div class="setting-panel-header">
-            <h5 data-i18n="opacity">Opacity</h5>
+            <h5><label for="opacity-slider" data-i18n="opacity">Opacity</label></h5>
         </div>
         <div class="setting-opacity-control">
             <input type="range" id="opacity-slider" class="settings-input" min="10" max="100" step="5" value="100">
@@ -36,14 +34,14 @@ export const AppearanceSettingsTemplate = `
 
     <div class="setting-panel setting-panel-row">
         <div class="setting-panel-header">
-            <h5 data-i18n="showToolbarText">Show Toolbar Text</h5>
+            <h5><label for="toolbar-text-toggle" data-i18n="showToolbarText">Show Toolbar Text</label></h5>
         </div>
         <input type="checkbox" id="toolbar-text-toggle" class="setting-toggle">
     </div>
 
     <div class="setting-panel setting-panel-row">
         <div class="setting-panel-header">
-            <h5 data-i18n="showFloatingBubble">Floating Bubble</h5>
+            <h5><label for="bubble-toggle" data-i18n="showFloatingBubble">Floating Bubble</label></h5>
         </div>
         <input type="checkbox" id="bubble-toggle" class="setting-toggle">
     </div>

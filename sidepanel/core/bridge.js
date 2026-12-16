@@ -1,10 +1,6 @@
-import {
-    DEFAULT_CONTEXT_MODE,
-    normalizeContextRecentTurns,
-} from '../../shared/config/constants.js';
-import { createConnectionStorageUpdate } from '../../shared/settings/connection.js';
 import { getDedicatedApiStorageKeys } from '../../shared/settings/dedicated_providers.js';
 import {
+    mergeGroupSaveWithCurrent,
     mergeSessionSaveWithCurrent,
     normalizeDeletedSessionIds,
     normalizeSessionSavePayload,
@@ -16,20 +12,23 @@ import {
     isMessageForCurrentTab,
 } from './background_forwarding.js';
 import {
+    getLocalStorageData,
     importHistoryData as importHistoryDataPayload,
     importSettingsData as importSettingsDataPayload,
 } from './data_import.js';
 import {
-    getRuntimeLastError,
     restoreConnectionSettings,
     restoreSidebarExpanded,
     saveSidePanelSessionBinding,
 } from './bridge_storage.js';
+import { withHistoryWriteLock } from '../../shared/data_management/history_lock.js';
 
 function getModelSaveKey(payload) {
     if (payload && typeof payload === 'object') {
         const dedicatedKeys = getDedicatedApiStorageKeys(payload.provider);
         if (dedicatedKeys) return dedicatedKeys.selectedModel;
+        if (payload.provider === 'web') return 'geminiWebSelectedModel';
+        if (payload.provider === 'official') return 'geminiOfficialSelectedModel';
         return payload.provider === 'openai' ? 'geminiOpenaiSelectedModel' : 'geminiModel';
     }
 
@@ -48,6 +47,7 @@ export class MessageBridge {
     constructor(frameManager, stateManager) {
         this.frame = frameManager;
         this.state = stateManager;
+        this.pendingPageRequests = new Map();
     }
 
     init() {
@@ -120,20 +120,30 @@ export class MessageBridge {
         }
     }
 
-    requestScreenCapture() {
+    requestScreenCapture(requestId) {
         captureDisplayStill()
             .then((payload) => {
-                this.postBackgroundMessage(payload);
+                this.postBackgroundMessage({ ...payload, requestId });
             })
             .catch((error) => {
                 this.postBackgroundMessage({
                     action: 'SCREEN_CAPTURE_ERROR',
+                    requestId,
                     error: error?.message || 'Screen capture failed',
                 });
             });
     }
 
     forwardToBackground(payload) {
+        if (
+            payload?.requestId &&
+            ['INITIATE_CAPTURE', 'GET_ACTIVE_SELECTION'].includes(payload.action)
+        ) {
+            // Discard abandoned requests from tabs closed during selection.
+            const pending = this.pendingPageRequests;
+            if (pending.size >= 64) pending.delete(pending.keys().next().value);
+            pending.set(payload.requestId, payload.action);
+        }
         forwardPayloadToBackground(this, payload);
     }
 
@@ -157,34 +167,7 @@ export class MessageBridge {
     }
 
     saveSidePanelSessionBinding(payload) {
-        saveSidePanelSessionBinding(payload);
-    }
-
-    saveContextSettings(payload) {
-        const storageUpdate = {
-            geminiContextMode: payload?.mode === 'recent' ? 'recent' : DEFAULT_CONTEXT_MODE,
-            geminiContextRecentTurns: normalizeContextRecentTurns(payload?.recentTurns),
-        };
-        if (typeof this.state.saveMany === 'function') {
-            this.state.saveMany(storageUpdate);
-            return;
-        }
-
-        for (const [key, value] of Object.entries(storageUpdate)) {
-            this.state.save(key, value);
-        }
-    }
-
-    saveConnectionSettings(payload) {
-        const storageUpdate = createConnectionStorageUpdate(payload);
-        if (typeof this.state.saveMany === 'function') {
-            this.state.saveMany(storageUpdate);
-            return;
-        }
-
-        for (const [key, value] of Object.entries(storageUpdate)) {
-            this.state.save(key, value);
-        }
+        return saveSidePanelSessionBinding(payload);
     }
 
     importHistoryData(payload) {
@@ -204,77 +187,128 @@ export class MessageBridge {
 
     saveSessionsSafely(payload) {
         const { sessions, mutation } = normalizeSessionSavePayload(payload);
-        if (!Array.isArray(sessions)) {
-            this.state.save('geminiSessions', sessions);
-            return;
-        }
+        if (!Array.isArray(sessions)) return;
 
-        const performWrite = () => this._performSessionWrite(sessions, mutation);
+        // Take the lock before checking quota so a fast background reply cannot
+        // overtake creation of the chat it belongs to.
+        return this.saveHistory(() => this._performSessionWrite(sessions, mutation));
+    }
 
-        if (typeof chrome?.storage?.local?.getBytesInUse !== 'function') {
-            performWrite();
-            return;
-        }
-
-        chrome.storage.local.getBytesInUse((bytesUsed) => {
-            const quota = chrome.storage.local.QUOTA_BYTES;
-            if (!quota) {
-                performWrite();
-                return;
-            }
-            const ratio = bytesUsed / quota;
-            if (ratio > 0.95) {
-                console.warn(
-                    `[Gemini Nexus] Storage nearly full (${bytesUsed}/${quota} bytes); skipping session save to avoid a quota error. Delete old sessions to free space.`
-                );
-                return;
-            }
-            if (ratio > 0.8) {
-                console.warn(
-                    `[Gemini Nexus] Storage usage is high (${Math.round(ratio * 100)}%). Consider deleting old sessions.`
-                );
-            }
-            performWrite();
+    saveGroupSafely(mutation) {
+        if (!mutation?.type) return;
+        return this.saveHistory(async () => {
+            const keys = ['geminiGroups'];
+            if (mutation.type === 'deleteGroup') keys.push('geminiSessions');
+            const data = await getLocalStorageData(keys);
+            const update = mergeGroupSaveWithCurrent(mutation, data);
+            if (update) return this.state.saveMany(update);
+            this.frame.postMessage({ action: 'RESTORE_GROUPS', payload: data.geminiGroups || [] });
         });
     }
 
-    _performSessionWrite(sessions, mutation) {
-        chrome.storage.local.get(['geminiSessions', 'geminiDeletedSessionIds'], (result) => {
-            const readError = getRuntimeLastError();
-            if (readError) {
-                console.warn('Unable to save sessions after storage read failed:', readError);
-                return;
-            }
-
-            const deletedSessionIds = normalizeDeletedSessionIds(result?.geminiDeletedSessionIds);
-            if (mutation?.type === 'deleteSession' && mutation.sessionId) {
-                deletedSessionIds[mutation.sessionId] = Date.now();
-            }
-
-            const merged = mergeSessionSaveWithCurrent(
-                sessions,
-                result?.geminiSessions,
-                mutation,
-                deletedSessionIds
-            );
-            if (
-                mutation?.type === 'deleteSession' &&
-                mutation.sessionId &&
-                typeof this.state.saveMany === 'function'
-            ) {
-                this.state.saveMany({
-                    geminiSessions: merged,
-                    geminiDeletedSessionIds: deletedSessionIds,
-                });
-                return;
-            }
-
-            this.state.save('geminiSessions', merged);
+    saveHistory(operation) {
+        return withHistoryWriteLock(operation).catch((error) => {
+            console.warn('Unable to save history:', error);
+            this.frame.postMessage({ action: 'HISTORY_SAVE_FAILED' });
         });
+    }
+
+    async _hasSessionQuota() {
+        const storage = chrome.storage.local;
+        const quota = storage.QUOTA_BYTES;
+        if (!quota || typeof storage.getBytesInUse !== 'function') return true;
+
+        const bytesUsed = await new Promise((resolve) => storage.getBytesInUse(resolve));
+        const ratio = bytesUsed / quota;
+        if (ratio > 0.95) {
+            console.warn(
+                `[Gemini Nexus] Storage nearly full (${bytesUsed}/${quota} bytes); skipping session save to avoid a quota error. Delete old sessions to free space.`
+            );
+            this.reportStorageQuotaExceeded({ bytesUsed, quota });
+            return false;
+        }
+        if (ratio > 0.8) {
+            console.warn(
+                `[Gemini Nexus] Storage usage is high (${Math.round(ratio * 100)}%). Consider deleting old sessions.`
+            );
+        }
+        return true;
+    }
+
+    /**
+     * Tell the sandbox the save was skipped so it can warn the user instead of
+     * leaving a conversation that will silently vanish on the next reload.
+     * Throttled: one message per minute is enough to inform without spamming.
+     */
+    reportStorageQuotaExceeded({ bytesUsed, quota }) {
+        const now = Date.now();
+        if (this._lastQuotaWarningAt && now - this._lastQuotaWarningAt < 60000) return;
+        this._lastQuotaWarningAt = now;
+        this.frame.postMessage({
+            action: 'STORAGE_QUOTA_EXCEEDED',
+            payload: {
+                usedBytes: bytesUsed,
+                quotaBytes: quota,
+                usedPercent: Math.round((bytesUsed / quota) * 100),
+            },
+        });
+    }
+
+    async _performSessionWrite(sessions, mutation) {
+        // Never block the operations that free space.
+        const deleting = mutation?.type === 'deleteSession' && mutation.sessionId;
+        if (!deleting && mutation?.type !== 'pruneSessions' && !(await this._hasSessionQuota()))
+            return;
+        const targetGroup =
+            mutation?.type === 'updateSessionGroups' && mutation.sessionId
+                ? sessions.find((session) => session?.id === mutation.sessionId)?.groupId
+                : null;
+        const keys = ['geminiSessions', 'geminiDeletedSessionIds'];
+        if (targetGroup) keys.push('geminiGroups');
+        const result = await getLocalStorageData(keys);
+        if (targetGroup && !result.geminiGroups?.some((group) => group?.id === targetGroup)) {
+            this.frame.postMessage({
+                action: 'RESTORE_SESSIONS',
+                payload: result.geminiSessions || [],
+            });
+            return;
+        }
+        const deletedSessionIds = normalizeDeletedSessionIds(result.geminiDeletedSessionIds);
+        if (deleting) deletedSessionIds[mutation.sessionId] = Date.now();
+
+        const merged = mergeSessionSaveWithCurrent(
+            sessions,
+            result.geminiSessions,
+            mutation,
+            deletedSessionIds
+        );
+        if (deleting) {
+            return this.state.saveMany({
+                geminiSessions: merged,
+                geminiDeletedSessionIds: deletedSessionIds,
+            });
+        }
+
+        return this.state.save('geminiSessions', merged);
     }
 
     handleRuntimeMessage(message) {
-        if (!isMessageForCurrentTab(this.state, message)) return;
+        // Both the side panel and a standalone page can be bound to the same tab.
+        if (
+            ['SELECTION_RESULT', 'CROP_SCREENSHOT', 'SCREEN_CAPTURE_ERROR'].includes(
+                message?.action
+            )
+        ) {
+            const expected =
+                message.action === 'SELECTION_RESULT' ? 'GET_ACTIVE_SELECTION' : 'INITIATE_CAPTURE';
+            if (this.pendingPageRequests.get(message.requestId) !== expected) return;
+            this.pendingPageRequests.delete(message.requestId);
+        } else if (!isMessageForCurrentTab(this.state, message)) return;
+
+        if (message.action === 'SIDE_PANEL_ACTION_PENDING') {
+            this.state.takePendingAction();
+            return;
+        }
 
         if (message.action === 'SESSIONS_UPDATED') {
             this.state.updateSessions(message.sessions);

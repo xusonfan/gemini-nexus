@@ -4,7 +4,6 @@ import { DOM_IDS } from '../constants.js';
 export class AppearanceSection {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this.queryElements();
         this.bindEvents();
     }
@@ -32,38 +31,26 @@ export class AppearanceSection {
             bubbleClickActionSelect,
         } = this.elements;
 
-        if (themeSelect) {
-            themeSelect.addEventListener('change', (event) =>
-                this.fire('onThemeChange', event.target.value)
-            );
-        }
-        if (languageSelect) {
-            languageSelect.addEventListener('change', (event) =>
-                this.fire('onLanguageChange', event.target.value)
-            );
-        }
-        if (opacitySlider) {
-            opacitySlider.addEventListener('input', (event) => {
-                const value = event.target.value;
-                if (opacityValue) opacityValue.textContent = `${value}%`;
-                this.fire('onOpacityChange', value / 100);
-            });
-        }
-        if (toolbarTextToggle) {
-            toolbarTextToggle.addEventListener('change', (event) =>
-                this.fire('onToolbarTextChange', event.target.checked)
-            );
-        }
-        if (bubbleToggle) {
-            bubbleToggle.addEventListener('change', (event) =>
-                this.fire('onBubbleChange', event.target.checked)
-            );
-        }
-        if (bubbleClickActionSelect) {
-            bubbleClickActionSelect.addEventListener('change', (event) =>
-                this.fire('onBubbleClickActionChange', event.target.value)
-            );
-        }
+        themeSelect?.addEventListener('change', (event) =>
+            this.callbacks.onThemeChange?.(event.target.value)
+        );
+        languageSelect?.addEventListener('change', (event) =>
+            this.callbacks.onLanguageChange?.(event.target.value)
+        );
+        opacitySlider?.addEventListener('input', (event) => {
+            const value = event.target.value;
+            if (opacityValue) opacityValue.textContent = value + '%';
+            this.callbacks.onOpacityChange?.(value / 100);
+        });
+        toolbarTextToggle?.addEventListener('change', (event) =>
+            this.callbacks.onToolbarTextChange?.(event.target.checked)
+        );
+        bubbleToggle?.addEventListener('change', (event) =>
+            this.callbacks.onBubbleChange?.(event.target.checked)
+        );
+        bubbleClickActionSelect?.addEventListener('change', (event) =>
+            this.callbacks.onBubbleClickActionChange?.(event.target.value)
+        );
 
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
             if (themeSelect && themeSelect.value === 'system') {
@@ -102,14 +89,13 @@ export class AppearanceSection {
     }
 
     applyVisualTheme(theme) {
+        document.querySelectorAll('.theme-switch [data-appearance]').forEach((button) => {
+            button.setAttribute('aria-pressed', String(button.dataset.appearance === theme));
+        });
         let applied = theme;
         if (theme === 'system') {
             applied = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-theme', applied);
-    }
-
-    fire(event, data) {
-        if (this.callbacks[event]) this.callbacks[event](data);
     }
 }

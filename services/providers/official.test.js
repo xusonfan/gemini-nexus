@@ -130,7 +130,86 @@ describe('extractOfficialResponseData', () => {
         });
     });
 
-    it('maps the Gemini Pro UI alias to the current official Gemini 3.1 Pro model id', async () => {
+    const screenshot = {
+        base64: 'data:image/png;base64,AABB',
+        type: 'image/png',
+        name: 'screenshot.png',
+    };
+    const imagePart = { inlineData: { mimeType: 'image/png', data: 'AABB' } };
+    const nativeParts = [
+        { functionResponse: { name: 'click', response: { status: 'completed' } } },
+    ];
+
+    it.each([
+        ['text and image', 'Continue', undefined, [{ text: 'Continue' }, imagePart]],
+        ['image alone', '', undefined, [imagePart]],
+        ['empty native parts', 'Continue', [], [{ text: 'Continue' }, imagePart]],
+        ['native response and image', '', nativeParts, [...nativeParts, imagePart]],
+        ['pre-attached native image', '', [...nativeParts, imagePart], [...nativeParts, imagePart]],
+        ['explicit text parts', 'Continue', [{ text: 'Native' }], [{ text: 'Native' }]],
+    ])(
+        'builds the current Gemini API turn with %s',
+        async (_, prompt, officialUserParts, parts) => {
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, body: makeSseStream() });
+            await sendOfficialMessage(
+                prompt,
+                '',
+                [],
+                {
+                    baseUrl: 'https://api.example.test/v1beta',
+                    apiKey: 'key',
+                    model: 'gemini-test',
+                    officialUserParts,
+                },
+                null,
+                [screenshot],
+                false,
+                null,
+                vi.fn()
+            );
+            const [, init] = global.fetch.mock.calls[0];
+            expect(JSON.parse(init.body).contents).toEqual([{ role: 'user', parts }]);
+        }
+    );
+
+    it('preserves native call order and appends each missing screenshot once', async () => {
+        global.fetch = vi.fn().mockResolvedValue({ ok: true, body: makeSseStream() });
+        const officialUserParts = [
+            ...nativeParts,
+            { functionResponse: { name: 'take_screenshot', id: '2', response: { output: 'ok' } } },
+            imagePart,
+        ];
+        await sendOfficialMessage(
+            'Continue',
+            '',
+            [],
+            {
+                baseUrl: 'https://api.example.test/v1beta',
+                apiKey: 'key',
+                model: 'gemini-test',
+                officialUserParts,
+            },
+            null,
+            [screenshot, { ...screenshot, base64: 'data:image/png;base64,CCDD' }],
+            false,
+            null,
+            vi.fn()
+        );
+
+        const [, init] = global.fetch.mock.calls[0];
+        expect(officialUserParts).toHaveLength(3);
+        expect(JSON.parse(init.body).contents).toEqual([
+            {
+                role: 'user',
+                parts: [
+                    ...officialUserParts,
+                    { inlineData: { mimeType: 'image/png', data: 'CCDD' } },
+                ],
+            },
+        ]);
+    });
+
+    it('sends requests to the configured official model id', async () => {
         global.fetch = vi.fn().mockResolvedValue({
             ok: true,
             body: makeSseStream('done'),
@@ -143,7 +222,7 @@ describe('extractOfficialResponseData', () => {
             {
                 baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
                 apiKey: 'key',
-                model: 'gemini-3-pro',
+                model: 'gemini-3.8-flash',
             },
             'low',
             [],
@@ -153,10 +232,10 @@ describe('extractOfficialResponseData', () => {
         );
 
         const [url] = global.fetch.mock.calls[0];
-        expect(url).toContain('/models/gemini-3.1-pro:streamGenerateContent');
+        expect(url).toContain('/models/gemini-3.8-flash:streamGenerateContent');
     });
 
-    it('does not send unsupported minimal thinking level to Gemini Pro models', async () => {
+    it('resolves retired official model ids through the alias table', async () => {
         global.fetch = vi.fn().mockResolvedValue({
             ok: true,
             body: makeSseStream('done'),
@@ -169,18 +248,61 @@ describe('extractOfficialResponseData', () => {
             {
                 baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
                 apiKey: 'key',
-                model: 'gemini-3-pro',
+                model: 'gemini-3.1-pro',
             },
-            'minimal',
+            'low',
             [],
             false,
             null,
             vi.fn()
         );
 
-        const [, init] = global.fetch.mock.calls[0];
+        const [url] = global.fetch.mock.calls[0];
+        expect(url).toContain('/models/gemini-3.1-pro-preview:streamGenerateContent');
+    });
+
+    it.each([
+        ['gemini-4-neon', 'minimal', 'low'],
+        ['gemini-4-hydrogen', 'minimal', 'low'],
+        ['gemini-4-carbon', 'minimal', 'low'],
+        ['gemini-4-argon', 'minimal', 'low'],
+        ['gemini-4-neon', 'low', 'low'],
+        ['gemini-4-neon', 'medium', 'medium'],
+        ['gemini-4-neon', 'high', 'high'],
+        ['gemini-3.5-flash-lite', 'minimal', 'minimal'],
+        ['custom-model', 'minimal', 'minimal'],
+    ])('streams %s with %s mapped to %s', async (model, requested, expected) => {
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            body: makeSseStream('done'),
+        });
+
+        const onUpdate = vi.fn();
+        const result = await sendOfficialMessage(
+            'Hello',
+            '',
+            [],
+            {
+                baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+                apiKey: 'key',
+                model,
+            },
+            requested,
+            [],
+            false,
+            null,
+            onUpdate
+        );
+
+        const [url, init] = global.fetch.mock.calls[0];
+        expect(url).toContain(':streamGenerateContent?alt=sse');
         const payload = JSON.parse(init.body);
-        expect(payload.generationConfig.thinkingConfig.thinkingLevel).toBe('low');
+        expect(payload.generationConfig.thinkingConfig).toEqual({
+            includeThoughts: true,
+            thinkingLevel: expected,
+        });
+        expect(onUpdate).toHaveBeenCalledWith('done', '');
+        expect(result.text).toBe('done');
     });
 
     it('throws a blocked error on SAFETY finish instead of an empty success', async () => {
@@ -221,5 +343,32 @@ describe('extractOfficialResponseData', () => {
                 vi.fn()
             )
         ).rejects.toThrow(/blocked/);
+    });
+
+    it('surfaces the Gemini API error message instead of the raw JSON body', async () => {
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 400,
+            text: async () =>
+                '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}',
+        });
+
+        await expect(
+            sendOfficialMessage(
+                'Hello',
+                '',
+                [],
+                {
+                    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+                    apiKey: 'bad-key',
+                    model: 'gemini-3-pro',
+                },
+                'low',
+                [],
+                false,
+                null,
+                vi.fn()
+            )
+        ).rejects.toThrow('API Error (400): API key not valid. Please pass a valid API key.');
     });
 });

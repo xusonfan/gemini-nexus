@@ -6,6 +6,7 @@ import {
     showPageChatForTab,
     summarizePageForTab,
     startAreaOcrForTab,
+    startAreaSnipForTab,
 } from './page_shortcut_tab_actions.js';
 
 vi.mock('./content_injection.js', () => ({
@@ -79,7 +80,7 @@ describe('page shortcut tab actions', () => {
 
         await startAreaOcrForTab(tab, imageManager);
 
-        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(4);
+        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(tab);
         expect(injectContentScriptsIntoTab).toHaveBeenNthCalledWith(1, tab);
         expect(injectContentScriptsIntoTab).toHaveBeenNthCalledWith(2, tab, { force: true });
         expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(9, {
@@ -123,6 +124,29 @@ describe('page shortcut tab actions', () => {
         expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(9, {
             action: 'SHOW_EXTENSION_ERROR',
             message: 'Capture denied',
+        });
+    });
+
+    it('starts snip selection with mode snip', async () => {
+        const tab = { id: 9, windowId: 4, url: 'https://example.com/' };
+        const imageManager = {
+            captureScreenshot: vi.fn(() =>
+                Promise.resolve({ base64: 'data:image/png;base64,BBBB' })
+            ),
+        };
+        chrome.tabs.sendMessage
+            .mockResolvedValueOnce({ status: 'hidden' })
+            .mockResolvedValueOnce({ status: 'selection_started' });
+
+        await startAreaSnipForTab(tab, imageManager);
+
+        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(tab);
+        expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(9, {
+            action: 'START_SELECTION',
+            image: 'data:image/png;base64,BBBB',
+            mode: 'snip',
+            source: 'local',
+            targetSidePanelTabId: null,
         });
     });
 });

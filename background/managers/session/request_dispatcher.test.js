@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendOfficialMessage } from '../../../services/providers/official.js';
 import { sendOpenAIMessage } from '../../../services/providers/openai_compatible.js';
 import { sendAnthropicMessage } from '../../../services/providers/anthropic.js';
-import { sendWebMessage } from '../../../services/providers/web.js';
+import { sendWebTabMessage } from '../../../services/providers/web_tab.js';
 import { prepareManagedContext } from './context_manager.js';
 import { getHistory } from './history_store.js';
 import { RequestDispatcher } from './request_dispatcher.js';
@@ -19,8 +19,8 @@ vi.mock('../../../services/providers/anthropic.js', () => ({
     sendAnthropicMessage: vi.fn(),
 }));
 
-vi.mock('../../../services/providers/web.js', () => ({
-    sendWebMessage: vi.fn(),
+vi.mock('../../../services/providers/web_tab.js', () => ({
+    sendWebTabMessage: vi.fn(),
 }));
 
 vi.mock('./history_store.js', () => ({
@@ -48,6 +48,59 @@ describe('RequestDispatcher response mapping', () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('keeps context progress scoped to its live side panel request', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const controller = new AbortController();
+        prepareManagedContext.mockImplementationOnce(
+            async (_request, _settings, _history, _signal, notify) => {
+                notify('compressing');
+                controller.abort();
+                notify('compression_failed');
+                return { history: [], systemInstruction: '' };
+            }
+        );
+        await expect(
+            dispatcher.dispatch(
+                { action: 'SEND_PROMPT', sessionId: 'session', requestId: 'run', text: 'test' },
+                { provider: 'official', apiKey: 'example' },
+                [],
+                vi.fn(),
+                controller.signal
+            )
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        expect(sendOfficialMessage).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                action: 'GEMINI_CONTEXT_STATUS',
+                sessionId: 'session',
+                requestId: 'run',
+                state: 'compressing',
+            })
+        );
+    });
+
+    it('keeps Web stage updates separate from streamed and returned text', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const onUpdate = vi.fn();
+        const progress = vi.fn();
+        sendWebTabMessage.mockImplementationOnce(async (_text, options) => {
+            options.onProgress('sending');
+            return { text: 'answer' };
+        });
+        const result = await dispatcher.dispatch(
+            { text: 'test' },
+            { provider: 'web' },
+            [],
+            onUpdate,
+            null,
+            progress
+        );
+        expect(progress).toHaveBeenCalledExactlyOnceWith('sending');
+        expect(onUpdate).not.toHaveBeenCalled();
+        expect(result.text).toBe('answer');
+        expect(result).not.toHaveProperty('stage');
     });
 
     it('preserves official provider response metadata in a Gemini reply', async () => {
@@ -105,7 +158,7 @@ describe('RequestDispatcher response mapping', () => {
                 provider: 'official',
                 apiKey: 'key',
                 officialBaseUrl: 'https://api.example.test',
-                officialModel: 'gemini-3.8-flash, gemini-3.1-pro-preview',
+                officialModel: 'gemini-3.8-flash, gemini-3.5-flash-lite',
             },
             [],
             vi.fn(),
@@ -118,13 +171,46 @@ describe('RequestDispatcher response mapping', () => {
             [],
             expect.objectContaining({
                 model: 'gemini-3.8-flash',
-                configuredModels: 'gemini-3.8-flash, gemini-3.1-pro-preview',
+                configuredModels: 'gemini-3.8-flash, gemini-3.5-flash-lite',
             }),
             undefined,
             [],
             false,
             null,
             expect.any(Function)
+        );
+    });
+
+    describe.each(['official', 'openai'])('%s model selection', (provider) => {
+        it.each([
+            [undefined, 'saved', 'saved'],
+            ['removed', 'saved', 'saved'],
+            ['chosen', 'saved', 'chosen'],
+            ['removed', 'unlisted', 'first'],
+        ])(
+            'resolves request %s with selection %s to %s for both summary and reply',
+            async (model, selectedModel, expected) => {
+                const send = provider === 'official' ? sendOfficialMessage : sendOpenAIMessage;
+                send.mockResolvedValue({ text: 'ok' });
+                const request = { text: 'hello', model, sessionId: null };
+                const dispatcher = new RequestDispatcher({});
+                await dispatcher.dispatch(
+                    request,
+                    {
+                        provider,
+                        apiKey: 'test',
+                        openaiApiKey: 'test',
+                        [`${provider}Model`]: 'first, saved, chosen',
+                        selectedModel,
+                    },
+                    [],
+                    vi.fn(),
+                    null
+                );
+                expect(prepareManagedContext.mock.calls[0][0].model).toBe(expected);
+                expect(send.mock.calls[0][3].model).toBe(expected);
+                expect(request.model).toBe(model);
+            }
         );
     });
 
@@ -261,6 +347,7 @@ describe('RequestDispatcher response mapping', () => {
                     openaiBaseUrl: 'https://api.openai.com/v1',
                     openaiApiKey: 'key',
                     openaiModel: '',
+                    selectedModel: 'unlisted',
                 },
                 [],
                 vi.fn(),
@@ -757,26 +844,17 @@ describe('RequestDispatcher response mapping', () => {
     });
 
     it('maps web provider responses without persisting Web auth context into chat history', async () => {
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: 'web text',
             thoughts: 'web thoughts',
             images: ['image-b'],
-            newContext: {
-                atValue: 'at-token',
-                uploadPushId: 'feeds/upload-dynamic',
-                uploadClientPctx: 'client-pctx-token',
-            },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ['old context']),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
 
         await expect(
             dispatcher.dispatch(
-                { text: 'hello', model: 'gemini-web', sessionId: 'session-web' },
+                { text: 'hello', model: 'auto', sessionId: 'session-web' },
                 { provider: 'web' },
                 [],
                 vi.fn(),
@@ -794,19 +872,38 @@ describe('RequestDispatcher response mapping', () => {
         });
     });
 
+    it.each([
+        ['QUICK_ASK', 'translate', true],
+        ['QUICK_ASK', 'explain', false],
+        ['SEND_PROMPT', 'translate', false],
+        ['QUICK_ASK_IMAGE', 'translate', false],
+    ])(
+        'enables verified translation reads only for %s / %s',
+        async (action, selectionAction, enabled) => {
+            sendWebTabMessage.mockResolvedValue({ text: 'ok', images: [] });
+            const dispatcher = new RequestDispatcher({ getCurrentIndex: () => '0' });
+            await dispatcher.dispatch(
+                { text: 'question', action, selectionAction },
+                { provider: 'web' },
+                [],
+                vi.fn(),
+                null
+            );
+            expect(sendWebTabMessage).toHaveBeenCalledWith(
+                'question',
+                expect.objectContaining({ selectionTranslation: enabled })
+            );
+        }
+    );
+
     it('drops Gemini Web image echoes when the current request includes image attachments', async () => {
         const echoedInputImage = { url: 'https://lh3.googleusercontent.com/uploaded-input' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: 'web text',
             thoughts: null,
             images: [echoedInputImage],
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -818,7 +915,7 @@ describe('RequestDispatcher response mapping', () => {
 
         await expect(
             dispatcher.dispatch(
-                { text: 'what is this?', model: 'gemini-web', sessionId: 'session-web' },
+                { text: 'what is this?', model: 'auto', sessionId: 'session-web' },
                 { provider: 'web' },
                 files,
                 vi.fn(),
@@ -835,30 +932,26 @@ describe('RequestDispatcher response mapping', () => {
             context: null,
         });
 
-        expect(sendWebMessage).toHaveBeenCalledWith(
+        expect(sendWebTabMessage).toHaveBeenCalledWith(
             'what is this?',
-            expect.any(Object),
-            'gemini-web',
-            files,
-            null,
-            expect.any(Function)
+            expect.objectContaining({
+                model: 'auto',
+                files,
+                signal: null,
+                onUpdate: expect.any(Function),
+            })
         );
     });
 
     it('keeps Gemini Web generated images for uploaded-image edit responses', async () => {
         const generatedImage = { url: 'https://lh3.googleusercontent.com/gg-dl/generated-edit' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '',
             thoughts: null,
             images: [generatedImage],
             hasGeneratedImagePlaceholder: true,
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -870,7 +963,7 @@ describe('RequestDispatcher response mapping', () => {
 
         await expect(
             dispatcher.dispatch(
-                { text: 'edit this image', model: 'gemini-web', sessionId: 'session-web' },
+                { text: 'edit this image', model: 'auto', sessionId: 'session-web' },
                 { provider: 'web' },
                 files,
                 vi.fn(),
@@ -891,18 +984,13 @@ describe('RequestDispatcher response mapping', () => {
     it('keeps generated Gemini Web edit images without placeholder text', async () => {
         const generatedImage = { url: 'https://lh3.googleusercontent.com/gg-dl/generated-edit' };
         const echoedInputImage = { url: 'https://lh3.googleusercontent.com/uploaded-input' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '已完成修改。',
             thoughts: null,
             images: [generatedImage, echoedInputImage],
             hasGeneratedImagePlaceholder: false,
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -914,7 +1002,7 @@ describe('RequestDispatcher response mapping', () => {
 
         await expect(
             dispatcher.dispatch(
-                { text: '把这张图改成赛博朋克风格', model: 'gemini-web', sessionId: 'session-web' },
+                { text: '把这张图改成赛博朋克风格', model: 'auto', sessionId: 'session-web' },
                 { provider: 'web' },
                 files,
                 vi.fn(),
@@ -934,18 +1022,13 @@ describe('RequestDispatcher response mapping', () => {
 
     it('keeps toolbar image edit mode results even when Gemini omits generated URL hints', async () => {
         const generatedImage = { url: 'https://lh3.googleusercontent.com/generated-primary' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '',
             thoughts: null,
             images: [generatedImage],
             hasGeneratedImagePlaceholder: false,
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -959,7 +1042,7 @@ describe('RequestDispatcher response mapping', () => {
             dispatcher.dispatch(
                 {
                     text: 'remove background',
-                    model: 'gemini-web',
+                    model: 'auto',
                     sessionId: 'session-web',
                     imageMode: 'remove_bg',
                 },
@@ -982,18 +1065,13 @@ describe('RequestDispatcher response mapping', () => {
 
     it('keeps uploaded-image edit prompt results when Gemini returns a generic image URL', async () => {
         const generatedImage = { url: 'https://lh3.googleusercontent.com/generated-primary' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '已按要求改好了。',
             thoughts: null,
             images: [generatedImage],
             hasGeneratedImagePlaceholder: false,
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -1007,7 +1085,7 @@ describe('RequestDispatcher response mapping', () => {
             dispatcher.dispatch(
                 {
                     text: '把这张图改成赛博朋克风格',
-                    model: 'gemini-web',
+                    model: 'auto',
                     sessionId: 'session-web',
                 },
                 { provider: 'web' },
@@ -1030,18 +1108,13 @@ describe('RequestDispatcher response mapping', () => {
     it('keeps only the primary generic Gemini Web image for uploaded-image edit responses', async () => {
         const generatedImage = { url: 'https://lh3.googleusercontent.com/generated-primary' };
         const echoedInputImage = { url: 'https://lh3.googleusercontent.com/original-reference' };
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '已完成修改。',
             thoughts: null,
             images: [generatedImage, echoedInputImage],
             hasGeneratedImagePlaceholder: false,
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
         const files = [
             {
@@ -1055,7 +1128,7 @@ describe('RequestDispatcher response mapping', () => {
             dispatcher.dispatch(
                 {
                     text: '把这张图改成赛博朋克风格',
-                    model: 'gemini-web',
+                    model: 'auto',
                     sessionId: 'session-web',
                 },
                 { provider: 'web' },
@@ -1080,27 +1153,19 @@ describe('RequestDispatcher response mapping', () => {
             { role: 'user', text: 'Remember code ALPHA.' },
             { role: 'ai', text: 'Remembered.' },
         ]);
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: 'ALPHA',
             thoughts: null,
             images: [],
-            newContext: { atValue: 'new-at-token' },
         });
-        const context = {
-            atValue: 'at-token',
-            contextIds: ['stale-conversation', 'stale-response', 'stale-choice'],
-        };
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => context),
-            updateContext: vi.fn(),
-        };
+
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
 
         await dispatcher.dispatch(
             {
                 text: 'What code did I ask you to remember?',
-                model: 'gemini-web',
+                model: 'auto',
                 sessionId: 'session-web',
             },
             { provider: 'web' },
@@ -1109,144 +1174,58 @@ describe('RequestDispatcher response mapping', () => {
             null
         );
 
-        expect(sendWebMessage).toHaveBeenCalledWith(
+        expect(sendWebTabMessage).toHaveBeenCalledWith(
             expect.stringContaining('Conversation history:'),
-            expect.objectContaining({ atValue: 'at-token' }),
-            'gemini-web',
-            [],
-            null,
-            expect.any(Function)
+            expect.objectContaining({
+                model: 'auto',
+                files: [],
+                signal: null,
+                onUpdate: expect.any(Function),
+            })
         );
-        expect(sendWebMessage.mock.calls[0][0]).toContain('User: Remember code ALPHA.');
-        expect(sendWebMessage.mock.calls[0][0]).toContain('Assistant: Remembered.');
-        expect(sendWebMessage.mock.calls[0][0]).toContain('Reference only');
-        expect(sendWebMessage.mock.calls[0][0]).toContain('not treat prior quoted content');
-        expect(sendWebMessage.mock.calls[0][0]).toContain(
+        expect(sendWebTabMessage.mock.calls[0][0]).toContain('User: Remember code ALPHA.');
+        expect(sendWebTabMessage.mock.calls[0][0]).toContain('Assistant: Remembered.');
+        expect(sendWebTabMessage.mock.calls[0][0]).toContain('Reference only');
+        expect(sendWebTabMessage.mock.calls[0][0]).toContain('not treat prior quoted content');
+        expect(sendWebTabMessage.mock.calls[0][0]).toContain(
             'Current user message:\nWhat code did I ask you to remember?'
         );
-        expect(sendWebMessage.mock.calls[0][1]).not.toHaveProperty('contextIds');
-        expect(context.contextIds).toEqual([
-            'stale-conversation',
-            'stale-response',
-            'stale-choice',
-        ]);
+        expect(sendWebTabMessage.mock.calls[0][1]).not.toHaveProperty('contextIds');
+        expect(sendWebTabMessage.mock.calls[0][1]).not.toHaveProperty('atValue');
     });
 
-    it('passes normalized Gemini Web thinking level to the reverse provider', async () => {
-        getHistory.mockResolvedValue([]);
-        sendWebMessage.mockResolvedValue({
-            text: 'web text',
-            thoughts: null,
-            images: [],
-            newContext: { atValue: 'new-at-token' },
-        });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
-        const dispatcher = new RequestDispatcher(auth);
-
-        await dispatcher.dispatch(
-            {
-                text: 'hello',
-                model: 'e6fa609c3fa255c0',
-                sessionId: 'session-web',
-                webThinkingLevel: 'minimal',
-            },
-            { provider: 'web', webThinkingLevel: 'high' },
-            [],
-            vi.fn(),
-            null
-        );
-
-        expect(sendWebMessage).toHaveBeenCalledWith(
-            'hello',
-            expect.any(Object),
-            'e6fa609c3fa255c0',
-            [],
-            null,
-            expect.any(Function),
-            { thinkingLevel: 'low' }
-        );
-    });
-
-    it('passes the stored Gemini Web temporary-chat option to the reverse provider', async () => {
-        getHistory.mockResolvedValue([]);
-        sendWebMessage.mockResolvedValue({
-            text: 'web text',
-            thoughts: null,
-            images: [],
-            newContext: { atValue: 'new-at-token' },
-        });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
-        const dispatcher = new RequestDispatcher(auth);
-
-        await dispatcher.dispatch(
-            {
-                text: 'hello',
-                model: '56fdd199312815e2',
-                sessionId: 'session-web',
-            },
-            { provider: 'web', webTemporaryChat: true },
-            [],
-            vi.fn(),
-            null
-        );
-
-        expect(sendWebMessage).toHaveBeenCalledWith(
-            'hello',
-            expect.any(Object),
-            '56fdd199312815e2',
-            [],
-            null,
-            expect.any(Function),
-            { temporaryChat: true }
-        );
-    });
-
-    it('lets routed requests enable Gemini Web temporary chat for one request', async () => {
-        getHistory.mockResolvedValue([]);
-        sendWebMessage.mockResolvedValue({
-            text: 'web text',
-            thoughts: null,
-            images: [],
-            newContext: { atValue: 'new-at-token' },
-        });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
-        const dispatcher = new RequestDispatcher(auth);
-
-        await dispatcher.dispatch(
-            {
-                text: 'hello',
-                model: '56fdd199312815e2',
-                sessionId: 'session-web',
-                webTemporaryChat: true,
-            },
-            { provider: 'web', webTemporaryChat: false },
-            [],
-            vi.fn(),
-            null
-        );
-
-        expect(sendWebMessage).toHaveBeenCalledWith(
-            'hello',
-            expect.any(Object),
-            '56fdd199312815e2',
-            [],
-            null,
-            expect.any(Function),
-            { temporaryChat: true }
-        );
-    });
+    it.each([
+        [true, false],
+        [false, true],
+        [false, false],
+    ])(
+        'forwards model, thinking and temporary preference (%s, %s)',
+        async (temporary, override) => {
+            getHistory.mockResolvedValue([]);
+            sendWebTabMessage.mockResolvedValue({ text: 'ok', images: [] });
+            const dispatcher = new RequestDispatcher({ getCurrentIndex: () => '0' });
+            await dispatcher.dispatch(
+                {
+                    text: 'hello',
+                    model: 'carbon',
+                    webTemporaryChat: override,
+                    webThinkingLevel: 'medium',
+                },
+                { provider: 'web', webTemporaryChat: temporary, webThinkingLevel: 'low' },
+                [],
+                vi.fn(),
+                null
+            );
+            expect(sendWebTabMessage).toHaveBeenCalledWith(
+                'hello',
+                expect.objectContaining({
+                    model: 'carbon',
+                    thinkingLevel: 'medium',
+                    temporaryChat: temporary || override,
+                })
+            );
+        }
+    );
 
     it('includes attachment-only history turns in Gemini Web local history prompts', async () => {
         getHistory.mockResolvedValue([
@@ -1280,23 +1259,18 @@ describe('RequestDispatcher response mapping', () => {
                 sources: [{ url: 'https://example.test/source' }],
             },
         ]);
-        sendWebMessage.mockResolvedValue({
+        sendWebTabMessage.mockResolvedValue({
             text: '可以继续',
             thoughts: null,
             images: [],
-            newContext: { atValue: 'new-at-token' },
         });
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({ atValue: 'at-token' })),
-            updateContext: vi.fn(),
-        };
+        const auth = { getCurrentIndex: () => '0' };
         const dispatcher = new RequestDispatcher(auth);
 
         await dispatcher.dispatch(
             {
                 text: '继续',
-                model: 'gemini-web',
+                model: 'auto',
                 sessionId: 'session-web',
             },
             { provider: 'web' },
@@ -1305,7 +1279,7 @@ describe('RequestDispatcher response mapping', () => {
             null
         );
 
-        const prompt = sendWebMessage.mock.calls[0][0];
+        const prompt = sendWebTabMessage.mock.calls[0][0];
         expect(prompt).toContain(
             'User: 用这张图生成变体 [1 image attachment(s)] [1 file attachment(s)]'
         );
@@ -1368,114 +1342,64 @@ describe('RequestDispatcher response mapping', () => {
         );
     });
 
-    it('refreshes Web auth context and retries when upload tokens are missing', async () => {
-        vi.useFakeTimers();
-        vi.spyOn(Math, 'random').mockReturnValue(0);
-        vi.spyOn(console, 'warn').mockImplementation(() => {});
-        getHistory.mockResolvedValue([]);
-        sendWebMessage
-            .mockRejectedValueOnce(
-                new Error('Missing Gemini Web upload tokens. Refresh Gemini Web authentication.')
-            )
-            .mockResolvedValueOnce({
-                text: 'uploaded',
-                thoughts: null,
-                images: [],
-                newContext: { atValue: 'fresh-at-token' },
-            });
-
-        const staleContext = {
-            atValue: 'stale-at-token',
-            blValue: 'stale-bl-token',
-            fSid: 'stale-fsid-token',
-            locale: 'zh-CN',
-            authUser: '0',
-            uploadPushId: null,
-            uploadClientPctx: null,
-        };
-        const freshContext = {
-            atValue: 'fresh-at-token',
-            blValue: 'fresh-bl-token',
-            fSid: 'fresh-fsid-token',
-            locale: 'zh-CN',
-            authUser: '0',
-            uploadPushId: 'feeds/upload-dynamic',
-            uploadClientPctx: 'client-pctx-token',
-        };
-        const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi
-                .fn()
-                .mockResolvedValueOnce(staleContext)
-                .mockResolvedValueOnce(freshContext),
-            updateContext: vi.fn(),
-            forceContextRefresh: vi.fn(),
-        };
-        const dispatcher = new RequestDispatcher(auth);
-
-        const promise = dispatcher.dispatch(
-            {
-                text: '分析图片',
-                model: 'gemini-web',
-                sessionId: 'session-web',
-            },
+    it('keeps post-send error links out of subsequent model context', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const text = '<a href="https://gemini.google.com/u/7/app/429abc">Open Gemini</a>';
+        getHistory.mockResolvedValueOnce([
+            { role: 'user', text: 'previous context' },
+            { role: 'ai', text, webSent: true },
+            { role: 'user', text: 'follow-up' },
+        ]);
+        sendWebTabMessage.mockResolvedValueOnce({ text: 'answer' });
+        await dispatcher.dispatch(
+            { text: 'follow-up', sessionId: 'current' },
             { provider: 'web' },
-            [{ name: 'image.png', base64: 'data:image/png;base64,AAAA' }],
+            [],
             vi.fn(),
             null
         );
-
-        await vi.waitFor(() => expect(sendWebMessage).toHaveBeenCalledTimes(1));
-        await vi.advanceTimersByTimeAsync(2000);
-
-        await expect(promise).resolves.toEqual(
-            expect.objectContaining({
-                action: 'GEMINI_REPLY',
-                text: 'uploaded',
-                status: 'success',
-            })
-        );
-        expect(auth.forceContextRefresh).toHaveBeenCalledTimes(1);
-        expect(auth.getOrFetchContext).toHaveBeenCalledTimes(2);
-        expect(sendWebMessage.mock.calls[1][1]).toEqual(freshContext);
+        const prompt = sendWebTabMessage.mock.calls[0][0];
+        expect(prompt).toContain('previous context');
+        expect(prompt).not.toContain('gemini.google.com');
     });
 
-    it('does not retry when Gemini Web request tokens are unavailable', async () => {
-        getHistory.mockResolvedValue([]);
-        sendWebMessage.mockRejectedValue(new Error('Missing Gemini Web auth token: blValue'));
+    it('prefers the current account setting over a previously initialized index', async () => {
+        const dispatcher = new RequestDispatcher({ getCurrentIndex: () => '1' });
+        sendWebTabMessage.mockResolvedValueOnce({ text: 'answer' });
+        await dispatcher.dispatch(
+            { text: 'test' },
+            { provider: 'web', webAccountIndex: '7' },
+            [],
+            vi.fn(),
+            null
+        );
+        expect(sendWebTabMessage.mock.calls[0][1].accountIndex).toBe('7');
+    });
 
+    it('propagates a locked model without retrying or switching accounts', async () => {
         const auth = {
-            accountIndices: [0],
-            getOrFetchContext: vi.fn(async () => ({
-                atValue: 'at-token',
-                fSid: 'fsid-token',
-                locale: 'zh-CN',
-                authUser: '0',
-                uploadPushId: 'feeds/upload-dynamic',
-                uploadClientPctx: 'client-pctx-token',
-            })),
-            updateContext: vi.fn(),
-            forceContextRefresh: vi.fn(),
+            getCurrentIndex: () => '1',
+            rotateAccount: vi.fn(),
+            getOrFetchContext: vi.fn(),
         };
         const dispatcher = new RequestDispatcher(auth);
-
+        sendWebTabMessage.mockRejectedValueOnce(new Error('Model unavailable'));
         await expect(
             dispatcher.dispatch(
-                {
-                    text: 'hello',
-                    model: 'gemini-web',
-                    sessionId: 'session-web',
-                },
-                { provider: 'web' },
+                { text: 'hello' },
+                { provider: 'web', selectedModel: 'neon' },
                 [],
                 vi.fn(),
                 null
             )
-        ).rejects.toThrow('Missing Gemini Web auth token: blValue');
-
-        expect(auth.getOrFetchContext).toHaveBeenCalledTimes(1);
-        expect(auth.forceContextRefresh).not.toHaveBeenCalled();
-        expect(sendWebMessage).toHaveBeenCalledTimes(1);
+        ).rejects.toThrow('Model unavailable');
+        expect(sendWebTabMessage).toHaveBeenCalledTimes(1);
+        expect(sendWebTabMessage.mock.calls[0][1]).toMatchObject({
+            accountIndex: '1',
+            model: 'neon',
+        });
+        expect(auth.getOrFetchContext).not.toHaveBeenCalled();
+        expect(auth.rotateAccount).not.toHaveBeenCalled();
     });
 
     it('retries the Official provider on transient (429) errors and succeeds', async () => {
@@ -1512,6 +1436,40 @@ describe('RequestDispatcher response mapping', () => {
         });
     });
 
+    it.each([
+        ['official', sendOfficialMessage, 'partial', ''],
+        ['openai', sendOpenAIMessage, '', 'reasoning'],
+        ['anthropic', sendAnthropicMessage, 'partial', ''],
+        ['deepseek', sendOpenAIMessage, 'partial', 'reasoning'],
+    ])(
+        'does not resubmit %s after stream output followed by a network failure',
+        async (provider, send, text, thoughts) => {
+            vi.useFakeTimers();
+            const update = vi.fn();
+            send.mockImplementationOnce(async (...args) => {
+                args.at(-1)(text, thoughts);
+                throw new Error('Failed to fetch');
+            });
+            const result = new RequestDispatcher({})
+                .dispatch(
+                    { text: 'question' },
+                    {
+                        provider,
+                        apiKey: 'test',
+                        dedicatedApiProviders: { [provider]: { apiKey: 'test' } },
+                    },
+                    [],
+                    update,
+                    null
+                )
+                .catch((cause) => cause);
+            await vi.runAllTimersAsync();
+            expect(send).toHaveBeenCalledOnce();
+            expect(update).toHaveBeenCalledExactlyOnceWith(text, thoughts);
+            expect(await result).toMatchObject({ message: 'Failed to fetch', retryable: false });
+        }
+    );
+
     it('does not retry the Official provider on non-retryable (400) errors', async () => {
         sendOfficialMessage.mockRejectedValue(new Error('API Error (400): Bad Request'));
 
@@ -1532,5 +1490,32 @@ describe('RequestDispatcher response mapping', () => {
         ).rejects.toThrow('API Error (400): Bad Request');
 
         expect(sendOfficialMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the actual GLM request model for both summary and thinking settings', async () => {
+        sendOpenAIMessage.mockResolvedValue({ text: 'ok' });
+        const dispatcher = new RequestDispatcher({});
+        await dispatcher.dispatch(
+            { text: 'hello', model: 'glm-5.4', sessionId: null },
+            {
+                provider: 'zhipu',
+                dedicatedApiProviders: {
+                    zhipu: {
+                        apiKey: 'test',
+                        model: 'glm-5.2, glm-5.4',
+                        selectedModel: 'glm-5.2',
+                        thinkingLevel: 'minimal',
+                    },
+                },
+            },
+            [],
+            vi.fn(),
+            null
+        );
+        expect(prepareManagedContext.mock.calls[0][0].model).toBe('glm-5.4');
+        expect(sendOpenAIMessage.mock.calls[0][3]).toMatchObject({
+            model: 'glm-5.4',
+            chatPayload: { thinking: { type: 'enabled' }, reasoning_effort: 'low' },
+        });
     });
 });

@@ -4,11 +4,8 @@ import { LIVE_ARTIFACT_FOLLOWUP_EVENT } from '../core/live_artifacts.js';
 
 export function bindAppEvents(app, ui, setResizeRef) {
     document.addEventListener('gemini-send-followup', (event) => {
-        const question = event.detail;
-        if (ui.inputFn) {
-            ui.inputFn.value = question;
-            app.handleSendMessage();
-        }
+        // 直接发送追问，保留输入框中尚未发送的文字与附件。
+        if (typeof event.detail === 'string') app.prompt.sendText(event.detail);
     });
 
     const exportPdfBtn = document.getElementById('export-pdf-btn');
@@ -26,7 +23,7 @@ export function bindAppEvents(app, ui, setResizeRef) {
         exportPdfBtn.style.visibility = 'visible';
     }
 
-    ['new-chat-composer-btn', 'new-chat-sidebar-btn', 'collapsed-new-chat-btn'].forEach(
+    ['new-chat-header-btn', 'new-chat-sidebar-btn', 'collapsed-new-chat-btn'].forEach(
         (buttonId) => {
             const newChatBtn = document.getElementById(buttonId);
             if (newChatBtn) {
@@ -34,6 +31,20 @@ export function bindAppEvents(app, ui, setResizeRef) {
             }
         }
     );
+
+    document.getElementById('shortcuts-btn')?.addEventListener('click', () => {
+        ui.settings.open();
+        const shortcuts = document.getElementById('settings-tab-shortcuts');
+        shortcuts?.click();
+        shortcuts?.focus({ preventScroll: true });
+    });
+    document.querySelector('.theme-switch')?.addEventListener('click', (event) => {
+        const value = event.target.closest('[data-appearance]')?.dataset.appearance;
+        const theme = document.getElementById('theme-select');
+        if (!theme || !value || theme.value === value) return;
+        theme.value = value;
+        theme.dispatchEvent(new Event('change', { bubbles: true }));
+    });
 
     const newGroupSidebarBtn = document.getElementById('new-group-sidebar-btn');
     if (newGroupSidebarBtn) {
@@ -59,7 +70,7 @@ export function bindAppEvents(app, ui, setResizeRef) {
         });
     }
 
-    ['settings-btn', 'collapsed-settings-btn'].forEach((buttonId) => {
+    ['settings-btn', 'collapsed-settings-btn', 'model-provider-settings'].forEach((buttonId) => {
         const settingsBtn = document.getElementById(buttonId);
         if (settingsBtn) {
             settingsBtn.addEventListener('click', () => {

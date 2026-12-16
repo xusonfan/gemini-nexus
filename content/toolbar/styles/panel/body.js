@@ -1,8 +1,6 @@
 (function () {
     window.GeminiStyles = window.GeminiStyles || {};
     window.GeminiStyles.PanelBody = `
-        /* --- Window Body --- */
-
         .window-body {
             flex: 1;
             display: flex;
@@ -25,20 +23,47 @@
             margin-bottom: 8px;
             font-weight: 600;
         }
+        .gemini-error-version {
+            margin-left: auto;
+            color: var(--gnx-fg-muted);
+            font-size: 12px;
+            font-weight: 400;
+        }
         .gemini-error-text {
             font-size: 14px;
             line-height: 1.5;
             color: var(--gnx-fg);
+            white-space: pre-line;
+            overflow-wrap: anywhere;
         }
-        .gemini-error-link {
-            color: inherit;
+        .gemini-error-text .gemini-error-link {
+            color: var(--gnx-link);
             text-decoration: underline;
+            text-underline-offset: 2px;
+        }
+        #btn-retry:disabled,
+        .footer-right .footer-btn:disabled,
+        .footer-right .footer-btn.hidden {
+            display: none;
         }
 
         .gemini-loading-message {
             margin-top: 10px;
-            color: var(--gnx-fg-subtle);
-            font-style: italic;
+            display: flex;
+            gap: 10px;
+            color: var(--gnx-fg-muted);
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .gemini-loading-message:empty { display: none; }
+        .gemini-loading-message::before {
+            content: '';
+            flex: 0 0 8px;
+            height: 8px;
+            margin-top: calc(0.8em - 4px);
+            border-radius: 50%;
+            background: var(--gnx-primary);
+            box-shadow: 0 0 0 4px var(--gnx-primary-ring);
         }
 
         .gemini-image-preview {
@@ -84,13 +109,18 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            border: none;
+            border: 1px solid var(--gnx-border);
             border-radius: 999px;
-            background: rgba(255, 255, 255, 0.92);
+            background: var(--gnx-bg);
             color: var(--gnx-fg);
             cursor: pointer;
             pointer-events: auto;
             box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+            transition: background 0.2s, color 0.2s, transform 0.15s;
+        }
+        .gemini-image-preview-close:hover {
+            background: var(--gnx-surface-hover);
+            transform: scale(1.05);
         }
     `;
 })();

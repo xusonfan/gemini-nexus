@@ -9,16 +9,17 @@ describe('SessionMessageHandler cancel routing', () => {
         };
         const handler = new SessionMessageHandler(sessionManager, {}, {}, {});
         handler.promptHandler.cancel = vi.fn();
+        handler.quickAskHandler.cancelToolbar = vi.fn(() => true);
         const sendResponse = vi.fn();
 
         const handled = handler.handle(
-            { action: 'CANCEL_PROMPT' },
+            { action: 'CANCEL_QUICK_ASK', requestId: 'toolbar-1' },
             { tab: { id: 12 } },
             sendResponse
         );
 
         expect(handled).toBe(false);
-        expect(sessionManager.cancelCurrentRequest).toHaveBeenCalledWith('quickAsk:12');
+        expect(handler.quickAskHandler.cancelToolbar).toHaveBeenCalledWith(12, 'toolbar-1');
         expect(handler.promptHandler.cancel).not.toHaveBeenCalled();
         expect(sendResponse).toHaveBeenCalledWith({ status: 'cancelled' });
     });
@@ -28,13 +29,17 @@ describe('SessionMessageHandler cancel routing', () => {
             cancelCurrentRequest: vi.fn(() => true),
         };
         const handler = new SessionMessageHandler(sessionManager, {}, {}, {});
-        handler.promptHandler.cancel = vi.fn();
+        handler.promptHandler.activeRun = { id: 'panel-1', panelDocumentId: 'panel' };
         const sendResponse = vi.fn();
 
-        handler.handle({ action: 'CANCEL_PROMPT' }, {}, sendResponse);
+        handler.handle(
+            { action: 'CANCEL_PROMPT', requestId: 'panel-1' },
+            { documentId: 'panel' },
+            sendResponse
+        );
 
         expect(sessionManager.cancelCurrentRequest).toHaveBeenCalledWith('prompt');
-        expect(handler.promptHandler.cancel).toHaveBeenCalled();
+        expect(handler.promptHandler.activeRun.cancelled).toBe(true);
         expect(sendResponse).toHaveBeenCalledWith({ status: 'cancelled' });
     });
 

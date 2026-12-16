@@ -1,6 +1,7 @@
 import { BaseActionHandler } from './base.js';
 import { ToolDispatcher } from '../dispatcher.js';
 import { debugLog } from '../../../shared/logging/debug.js';
+import { formatInlinePageSnapshot, hasInlinePageSnapshot } from '../snapshot/marker.js';
 
 const MAX_STEPS = 8;
 
@@ -8,7 +9,7 @@ const MAX_STEPS = 8;
 // dispatch, collapsing what would be N agent-loop turns (each costing an LLM
 // round-trip plus the 2–4s inter-turn rate-limit delay) into a single tool
 // call. Atomic actions are invoked on the shared BrowserActions instance, so
-// every behavior (occlusion detection, JS fallback, navigation waiting) is
+// every behavior (occlusion detection, navigation waiting) is
 // identical to calling the tool standalone.
 export class CompositeActions extends BaseActionHandler {
     constructor(connection, snapshotManager, waitHelper, actions) {
@@ -16,16 +17,20 @@ export class CompositeActions extends BaseActionHandler {
         this.actions = actions;
     }
 
-    async runSteps(args = {}) {
+    async runSteps(args = {}, { isCancelled } = {}) {
+        const cancelled = 'Error: Browser action cancelled.';
+        if (isCancelled?.()) return cancelled;
         const { steps, includeSnapshot = true } = args;
 
         const validationError = this._validateSteps(steps);
         if (validationError) return validationError;
 
         const lines = [];
+        const images = [];
         let lastMeta = null;
 
         for (let index = 0; index < steps.length; index++) {
+            if (isCancelled?.()) return cancelled;
             const step = steps[index];
             const { tool, args: stepArgs } = step;
             const stepNumber = index + 1;
@@ -39,47 +44,41 @@ export class CompositeActions extends BaseActionHandler {
             try {
                 result = await this._invokeAtomic(tool, atomicArgs);
             } catch (error) {
-                // Some atomic tools (click/hover) throw on stale UIDs instead of
-                // returning an Error string. Normalize to the same "step N failed"
-                // shape so isFailedToolOutput in the agent loop can flag it.
-                lines.push(`Step ${stepNumber} (${tool}): Error: ${error.message}`);
-                return await this._formatStepFailure(stepNumber, tool, lines);
+                result = `Error: ${error.message}`;
             }
+            if (isCancelled?.()) return cancelled;
 
-            // Atomic tools return either a string, a { text, image } screenshot
-            // object, or a { output, _meta } navigation wrapper. Unwrap to the
-            // displayable text and capture the trailing _meta for tab switches.
-            const { text, meta } = this._unwrap(result);
+            const { text, meta, image } = this._unwrap(result);
             lastMeta = meta;
-
-            if (isFailedOutput(text)) {
-                lines.push(`Step ${stepNumber} (${tool}): ${text}`);
-                return await this._formatStepFailure(stepNumber, tool, lines);
-            }
-
+            if (image) images.push(image);
             lines.push(`Step ${stepNumber} (${tool}): ${text}`);
+            if (isFailedOutput(text)) {
+                const output = await this._formatStepFailure(stepNumber, tool, lines);
+                if (isCancelled?.()) return cancelled;
+                return images.length ? { output, images } : output;
+            }
         }
 
         let summary = `Completed ${steps.length} step${steps.length === 1 ? '' : 's'}.\n${lines.join('\n')}`;
 
-        if (includeSnapshot) {
+        // ControlManager applies tab changes after dispatch. Capturing here
+        // would label the previous tab's tree as the destination page.
+        if (includeSnapshot && !lastMeta?.switchTabId && !lastMeta?.clearTarget) {
             const snapshotText = this.connection.getDialog?.()
                 ? null
                 : await this._takeSnapshotSafely();
+            if (isCancelled?.()) return cancelled;
             if (snapshotText) {
-                summary += `\n\n## Latest page snapshot\n${snapshotText}`;
+                summary += formatInlinePageSnapshot(snapshotText);
             }
         }
 
-        // Surface only the final step's _meta so ControlManager._executeNow can
-        // switch the locked tab to wherever the sequence landed. Intermediate
-        // _meta (e.g. a mid-sequence new_page) are deliberately dropped — see
-        // the plan: switching tabs mid-sequence would leave later steps running
-        // against the old tab because ensureConnection is only called once.
-        if (lastMeta) {
-            return { output: summary, _meta: lastMeta };
-        }
-        return summary;
+        if (!lastMeta && !images.length) return summary;
+        return {
+            output: summary,
+            ...(lastMeta && { _meta: lastMeta }),
+            ...(images.length && { images }),
+        };
     }
 
     _validateSteps(steps) {
@@ -140,7 +139,7 @@ export class CompositeActions extends BaseActionHandler {
     _unwrap(result) {
         if (result && typeof result === 'object') {
             if (typeof result.text === 'string' && result.image) {
-                return { text: result.text, meta: null };
+                return { text: result.text, meta: null, image: result.image };
             }
             if ('output' in result) {
                 return { text: result.output, meta: result._meta || null };
@@ -172,14 +171,10 @@ export class CompositeActions extends BaseActionHandler {
             ? null
             : await this._takeSnapshotSafely();
         if (snapshotText) {
-            summary += `\n\n## Latest page snapshot\n${snapshotText}`;
+            summary += formatInlinePageSnapshot(snapshotText);
         }
         return summary;
     }
-}
-
-function hasInlinePageSnapshot(text) {
-    return typeof text === 'string' && text.includes('## Latest page snapshot');
 }
 
 function isFailedOutput(text) {

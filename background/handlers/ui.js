@@ -1,9 +1,5 @@
 import { handleToggleBrowserControl } from './ui_browser_control.js';
-import {
-    handleAreaSelected,
-    handleInitiateCapture,
-    handleProcessCropInSidePanel,
-} from './ui_capture.js';
+import { handleInitiateCapture } from './ui_capture.js';
 import {
     handleFetchGeneratedImage,
     handleFetchImage,
@@ -18,6 +14,7 @@ import { handleCheckPageContext, handleGetActiveSelection } from './ui_page_cont
 import { handleProviderModelList } from './ui_provider_models.js';
 import {
     handleOpenSidePanel,
+    takeSidePanelAction,
     handleToggleSidePanel,
     handleToggleSidePanelControl,
 } from './ui_sidepanel.js';
@@ -51,6 +48,11 @@ export class UIMessageHandler {
             return true;
         }
 
+        if (request.action === 'TAKE_SIDE_PANEL_ACTION') {
+            sendResponse(takeSidePanelAction(context, request.tabId, sender));
+            return false;
+        }
+
         if (request.action === 'OPEN_SIDE_PANEL') {
             handleOpenSidePanel(context, request, sender, sendResponse);
             return true;
@@ -63,12 +65,18 @@ export class UIMessageHandler {
 
         if (request.action === 'SIDE_PANEL_CLOSED') {
             this.sidePanelScopeManager?.markClosedForTab?.(request.tabId);
-            // Abort any in-flight side-panel run so the upstream provider fetch
-            // does not keep streaming into a closed panel (token/quota waste).
-            // pagehide does not fire on browser crash / force-close, but when it
-            // does fire this is the only signal we get — there is no long-lived
-            // Port disconnect because the extension uses broadcast sendMessage.
-            this.sessionHandler?.cancelSidePanelRun?.();
+            const owner = this.controlManager?.ownerSidePanelTabId;
+            const closingPanel = sender?.tab?.id ?? request.tabId;
+            if (Number.isInteger(owner) && owner !== closingPanel) {
+                sendResponse({ status: 'processed' });
+                return false;
+            }
+            this.sessionHandler?.cancelSidePanelRun?.(undefined, sender?.documentId);
+            if (Number.isInteger(owner)) {
+                Promise.resolve(this.controlManager.disableControl()).catch((error) => {
+                    console.warn('Could not release browser control after panel close:', error);
+                });
+            }
             sendResponse({ status: 'processed' });
             return false;
         }
@@ -81,16 +89,6 @@ export class UIMessageHandler {
         if (request.action === 'INITIATE_CAPTURE') {
             handleInitiateCapture(context, request, sender);
             return false;
-        }
-
-        if (request.action === 'AREA_SELECTED') {
-            handleAreaSelected(context, request, sender, sendResponse);
-            return true;
-        }
-
-        if (request.action === 'PROCESS_CROP_IN_SIDEPANEL') {
-            handleProcessCropInSidePanel(context, request, sender, sendResponse);
-            return true;
         }
 
         if (request.action === 'GET_ACTIVE_SELECTION') {

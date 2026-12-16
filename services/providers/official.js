@@ -1,15 +1,14 @@
 import {
     DEFAULT_OFFICIAL_BASE_URL,
     DEFAULT_OFFICIAL_MODEL,
-    DEFAULT_THINKING_LEVEL,
 } from '../../shared/config/constants.js';
 import {
     attachmentToInlineData,
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
 import { debugLog } from '../../shared/logging/debug.js';
-import { readSseJson } from './sse.js';
-import { throwIfTruncated } from './shared/finish_reason.js';
+import { fetchApiStream, readApiStream } from './sse.js';
+import { assertReplyText, throwIfTruncated } from './shared/finish_reason.js';
 import { normalizeBaseUrl } from './shared/urls.js';
 import { normalizeOfficialModelId } from '../../shared/models/aliases.js';
 
@@ -89,16 +88,22 @@ function normalizeFunctionCall(part, partIndex) {
 }
 
 function addAttachmentParts(parts, attachments) {
+    const embedded = parts.filter((part) => part.inlineData);
     normalizeUserAttachments(attachments).forEach((attachment) => {
         const inlineData = attachmentToInlineData(attachment);
-        if (inlineData) {
-            parts.push({ inlineData });
-        }
+        if (!inlineData) return;
+        // A native response may already contain the screenshot as a sibling part.
+        const index = embedded.findIndex(
+            (part) =>
+                part.inlineData.mimeType === inlineData.mimeType &&
+                part.inlineData.data === inlineData.data
+        );
+        if (index >= 0) embedded.splice(index, 1);
+        else parts.push({ inlineData });
     });
 }
 
-function buildMessageContent(historyMessage, targetModel) {
-    void targetModel;
+function buildMessageContent(historyMessage) {
     const fallbackRole = historyMessage?.role === 'ai' ? 'model' : 'user';
 
     if (historyMessage?.kind === 'tool-output' && historyMessage.officialFunctionResponseBatchId) {
@@ -147,16 +152,6 @@ function buildMessageContent(historyMessage, targetModel) {
 
 function normalizeOfficialModel(model) {
     return normalizeOfficialModelId(model);
-}
-
-function normalizeThinkingLevelForModel(targetModel, thinkingLevel) {
-    if (
-        (targetModel === 'gemini-3.1-pro' || targetModel === 'gemini-3.1-pro-preview') &&
-        thinkingLevel === 'minimal'
-    ) {
-        return DEFAULT_THINKING_LEVEL;
-    }
-    return thinkingLevel;
 }
 
 export function extractOfficialResponseData(candidate) {
@@ -257,18 +252,17 @@ export async function sendOfficialMessage(
 
     if (history && Array.isArray(history)) {
         history.forEach((historyMessage) => {
-            const content = buildMessageContent(historyMessage, targetModel);
+            const content = buildMessageContent(historyMessage);
             if (content.parts.length > 0) {
                 contents.push(content);
             }
         });
     }
 
-    const configuredCurrentParts = cloneOfficialParts(config?.officialUserParts);
-    const currentParts = configuredCurrentParts.length > 0 ? configuredCurrentParts : [];
-    if (configuredCurrentParts.length === 0 && prompt) currentParts.push({ text: prompt });
-
-    if (configuredCurrentParts.length === 0 && files && files.length > 0) {
+    const currentParts = cloneOfficialParts(config?.officialUserParts);
+    const usePrompt = currentParts.length === 0;
+    if (usePrompt && prompt) currentParts.push({ text: prompt });
+    if (files?.length && (usePrompt || currentParts.some((part) => part.functionResponse))) {
         addAttachmentParts(currentParts, files);
     }
 
@@ -287,15 +281,14 @@ export async function sendOfficialMessage(
         payload.tools = [{ google_search: {} }];
     }
 
-    // Apply Thinking Config if requested or user has configured it level
-    // Specifically enable thinking for "Thinking" model variant
     if (thinkingLevel) {
+        // Gemini 4 chat models reject minimal. Keep the saved level for Flash-Lite.
+        const needsLow =
+            thinkingLevel === 'minimal' &&
+            /^gemini-4-(hydrogen|neon|carbon|argon)$/.test(targetModel);
         payload.generationConfig.thinkingConfig = {
-            includeThoughts: true, // Ensure thoughts are returned in response
-            thinkingLevel: normalizeThinkingLevelForModel(
-                targetModel,
-                thinkingLevel || DEFAULT_THINKING_LEVEL
-            ),
+            includeThoughts: true,
+            thinkingLevel: needsLow ? 'low' : thinkingLevel,
         };
     }
 
@@ -305,17 +298,12 @@ export async function sendOfficialMessage(
         };
     }
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal,
     });
-
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API Error (${response.status}): ${errorText}`);
-    }
 
     let fullText = '';
     let fullThoughts = '';
@@ -326,17 +314,21 @@ export async function sendOfficialMessage(
     const sources = [];
     const seenSourceUrls = new Set();
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
+            const feedback = streamEvent.promptFeedback;
+            if (feedback?.blockReason && feedback.blockReason !== 'BLOCK_REASON_UNSPECIFIED') {
+                throw new Error(
+                    `Prompt blocked: ${feedback.blockReasonMessage || feedback.blockReason}`
+                );
+            }
             const candidate =
                 streamEvent.candidates && streamEvent.candidates[0]
                     ? streamEvent.candidates[0]
                     : null;
 
-            if (candidate?.finishReason) {
-                finishReason = finishReason || candidate.finishReason;
-            }
+            if (candidate?.finishReason) finishReason = candidate.finishReason;
 
             if (candidate && candidate.groundingMetadata) {
                 extractGroundingSources(candidate.groundingMetadata).forEach((source) => {
@@ -375,6 +367,9 @@ export async function sendOfficialMessage(
     });
 
     throwIfTruncated(finishReason);
+    if (!dedupedFunctionCalls.length && !modelParts.some((part) => part.inlineData)) {
+        assertReplyText(fullText);
+    }
 
     return {
         text: fullText,

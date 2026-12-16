@@ -1,125 +1,89 @@
 (function () {
     const TOOLBAR_PROVIDER_STORAGE_KEY = 'geminiToolbarProvider';
     const TOOLBAR_MODEL_STORAGE_KEY = 'geminiToolbarModel';
+    const TOOLBAR_WEB_MODEL_STORAGE_KEY = 'geminiToolbarWebSelectedModel';
+    const TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY = 'geminiToolbarOfficialSelectedModel';
     const TOOLBAR_OPENAI_MODEL_STORAGE_KEY = 'geminiToolbarOpenaiSelectedModel';
     const TRANSLATION_TARGET_STORAGE_KEY = 'geminiTranslationTargets';
-    const DEDICATED_FIELD_SUFFIXES = {
-        baseUrl: 'BaseUrl',
-        apiKey: 'ApiKey',
-        model: 'Model',
-        selectedModel: 'SelectedModel',
-        thinkingLevel: 'ThinkingLevel',
-        webSearch: 'WebSearch',
-        providerRouting: 'ProviderRouting',
-    };
-
-    function getDedicatedProviderConfigs() {
-        return globalThis.GeminiNexusConfig?.DEDICATED_API_PROVIDERS || {};
-    }
-
-    function getDedicatedProviderConfig(provider) {
-        return getDedicatedProviderConfigs()[provider] || null;
-    }
-
-    function getDedicatedProviderStorageKeys(provider) {
-        const config = getDedicatedProviderConfig(provider);
-        if (!config) return null;
-        return Object.fromEntries(
-            Object.entries(DEDICATED_FIELD_SUFFIXES).map(([field, suffix]) => [
-                field,
-                `gemini${config.storagePrefix}${suffix}`,
-            ])
-        );
-    }
-
-    function getDedicatedStorageKeys() {
-        return Object.keys(getDedicatedProviderConfigs()).flatMap((provider) =>
-            Object.values(getDedicatedProviderStorageKeys(provider) || {})
-        );
-    }
+    const config = globalThis.GeminiNexusConfig;
+    const { WEB_AVAILABILITY_KEYS, getWebModelLocks, createWebModelLockUpdater } =
+        globalThis.GeminiNexusWebModelCatalog;
 
     const TOOLBAR_MODEL_STORAGE_KEYS = [
         TOOLBAR_PROVIDER_STORAGE_KEY,
         TOOLBAR_MODEL_STORAGE_KEY,
+        TOOLBAR_WEB_MODEL_STORAGE_KEY,
+        TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY,
         TOOLBAR_OPENAI_MODEL_STORAGE_KEY,
         'geminiModel',
+        'geminiWebSelectedModel',
         'geminiProvider',
         'geminiUseOfficialApi',
         'geminiWebThinkingLevel',
-        'geminiOfficialModel',
-        'geminiOpenaiModel',
-        'geminiOpenaiSelectedModel',
-        ...getDedicatedStorageKeys(),
+        ...config.API_MODEL_STORAGE_KEYS,
     ];
 
-    function createDedicatedProviderSettings(stored) {
-        return Object.fromEntries(
-            Object.keys(getDedicatedProviderConfigs()).map((provider) => {
-                const config = getDedicatedProviderConfig(provider);
-                const keys = getDedicatedProviderStorageKeys(provider);
-                return [
-                    provider,
-                    {
-                        provider,
-                        baseUrl: stored[keys.baseUrl] || config.defaultBaseUrl,
-                        apiKey: stored[keys.apiKey] || '',
-                        model: stored[keys.model] || config.defaultModels,
-                        selectedModel: stored[keys.selectedModel] || '',
-                        thinkingLevel: stored[keys.thinkingLevel] || 'low',
-                        webSearch: stored[keys.webSearch] === true,
-                        providerRouting: stored[keys.providerRouting] || '',
-                    },
-                ];
-            })
-        );
+    function getModelStorageKey(provider) {
+        if (provider === 'openai') return TOOLBAR_OPENAI_MODEL_STORAGE_KEY;
+        const dedicated = config.DEDICATED_API_PROVIDERS[provider];
+        if (dedicated) return `gemini${dedicated.storagePrefix}SelectedModel`;
+        return provider === 'official'
+            ? TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY
+            : TOOLBAR_WEB_MODEL_STORAGE_KEY;
     }
 
-    function getDedicatedSelectedModel(stored, provider) {
-        const config = getDedicatedProviderConfig(provider);
-        const keys = getDedicatedProviderStorageKeys(provider);
-        if (!config || !keys) return null;
-        const selected = stored[keys.selectedModel];
-        if (selected) return selected;
-        return String(stored[keys.model] || config.defaultModels)
-            .split(',')
-            .map((model) => model.trim())
-            .filter(Boolean)[0];
+    function getToolbarModelSettings(stored) {
+        const provider =
+            stored[TOOLBAR_PROVIDER_STORAGE_KEY] ||
+            stored.geminiProvider ||
+            (stored.geminiUseOfficialApi ? 'official' : 'web');
+        const settings = { provider, webThinkingLevel: stored.geminiWebThinkingLevel };
+        if (provider === 'openai' || provider === 'official') {
+            const { model, selectedModel } = config.getStoredApiModels(stored, provider, true);
+            settings[`${provider}Model`] = model;
+            return { settings, selectedModel };
+        }
+        if (config.DEDICATED_API_PROVIDERS[provider]) {
+            const models = config.getStoredApiModels(stored, provider);
+            settings.dedicatedApiProviders = { [provider]: models };
+            return { settings, selectedModel: models.selectedModel };
+        }
+        const selectedModel =
+            stored[TOOLBAR_WEB_MODEL_STORAGE_KEY] ||
+            stored[TOOLBAR_MODEL_STORAGE_KEY] ||
+            stored.geminiWebSelectedModel ||
+            stored.geminiModel;
+        return { settings, selectedModel };
     }
 
-    function getWebThinking() {
-        return globalThis.GeminiNexusWebThinking || window.GeminiNexusWebThinking || null;
+    function warnSettingsWrite(error) {
+        console.warn('Failed to save toolbar settings:', error?.message || error);
     }
 
     function saveToolbarSettings(update) {
         try {
-            const writeResult = chrome.storage.local.set(update);
-            writeResult?.catch?.((error) => {
-                console.warn('Failed to save toolbar settings:', error?.message || error);
-            });
+            chrome.storage.local.set(update)?.catch?.(warnSettingsWrite);
         } catch (error) {
-            console.warn('Failed to save toolbar settings:', error?.message || error);
+            warnSettingsWrite(error);
         }
+    }
+
+    function centeredWindowAnchor(top) {
+        const width = 400;
+        const height = 100;
+        const left = (window.innerWidth - width) / 2;
+        return { left, top, right: left + width, bottom: top + height, width, height };
     }
 
     function getSelectionSignature(data) {
         if (!data || !data.text) return null;
         const rect = data.rect || {};
-        const range = data.range;
-        if (range) {
-            return {
-                text: data.text,
-                startContainer: range.startContainer,
-                startOffset: range.startOffset,
-                endContainer: range.endContainer,
-                endOffset: range.endOffset,
-                top: Math.round(rect.top || 0),
-                left: Math.round(rect.left || 0),
-                width: Math.round(rect.width || 0),
-                height: Math.round(rect.height || 0),
-            };
-        }
         return {
             text: data.text,
+            startContainer: data.range?.startContainer,
+            startOffset: data.range?.startOffset,
+            endContainer: data.range?.endContainer,
+            endOffset: data.range?.endOffset,
             top: Math.round(rect.top || 0),
             left: Math.round(rect.left || 0),
             width: Math.round(rect.width || 0),
@@ -127,22 +91,22 @@
         };
     }
 
-    function isSameSelectionSignature(sig1, sig2) {
-        if (!sig1 || !sig2) return false;
-        if (sig1.text !== sig2.text) return false;
-        if (sig1.startContainer && sig2.startContainer) {
+    function isSameSelectionSignature(current, dismissed) {
+        if (!current || !dismissed) return false;
+        if (current.text !== dismissed.text) return false;
+        if (current.startContainer && dismissed.startContainer) {
             return (
-                sig1.startContainer === sig2.startContainer &&
-                sig1.startOffset === sig2.startOffset &&
-                sig1.endContainer === sig2.endContainer &&
-                sig1.endOffset === sig2.endOffset
+                current.startContainer === dismissed.startContainer &&
+                current.startOffset === dismissed.startOffset &&
+                current.endContainer === dismissed.endContainer &&
+                current.endOffset === dismissed.endOffset
             );
         }
         return (
-            Math.abs(sig1.top - sig2.top) <= 2 &&
-            Math.abs(sig1.left - sig2.left) <= 2 &&
-            Math.abs(sig1.width - sig2.width) <= 2 &&
-            Math.abs(sig1.height - sig2.height) <= 2
+            Math.abs(current.top - dismissed.top) <= 2 &&
+            Math.abs(current.left - dismissed.left) <= 2 &&
+            Math.abs(current.width - dismissed.width) <= 2 &&
+            Math.abs(current.height - dismissed.height) <= 2
         );
     }
 
@@ -157,12 +121,12 @@
                 onHide: () => this.ui.hideImageButton(),
             });
 
-            const streamHandler = new window.GeminiStreamHandler(this.ui, {
+            this.streamHandler = new window.GeminiStreamHandler(this.ui, {
                 onSessionId: (id) => {
                     this.lastSessionId = id;
                 },
             });
-            streamHandler.init();
+            this.streamHandler.init();
 
             this.inputManager = new window.GeminiInputManager();
 
@@ -188,8 +152,8 @@
             // once on blacklisted pages.
             this.isSelectionEnabled = false;
             this.explainPageContextEnabled = true;
-            this.forcePageContext = false;
-            this.suppressOutsideCloseUntil = 0;
+            this.includePageContext = false;
+            this.isGlobalInput = false;
 
             this.handleAction = this.handleAction.bind(this);
 
@@ -200,6 +164,10 @@
             this.ui.build();
             this.ui.setCallbacks({
                 onAction: this.handleAction,
+                onResetConversation: (contextText) => this.resetConversation(contextText),
+                onWindowClosed: () => {
+                    if (this.languageRefreshPending) this.onLanguageChanged();
+                },
                 onProviderChange: (provider) => this.handleProviderChange(provider),
                 onModelChange: (model) => this.handleModelChange(model),
                 onTranslationTargetsChange: () => this.handleTranslationTargetsChange(),
@@ -211,34 +179,67 @@
                         this.imageDetector.scheduleHide();
                     }
                 },
-                onHide: () => {
-                    this.handleToolbarHide();
-                },
+                onHide: () => this.handleToolbarHide(),
             });
+            this.watchSettings();
+        }
 
+        resetConversation(contextText) {
+            this.capture = null;
+            this.dispatcher.grammarSource = null;
+            this.ui.resetGrammarMode?.();
+            this.dispatcher.cancelPendingImageAction();
+            this.actions.handleCancel();
+            this.actions.lastRequest = null;
+            this.actions.lastTranslationRequest = null;
+            this.lastSessionId = null;
+            this.askContext = contextText;
+            this.includePageContext = false;
+            this.isGlobalInput = false;
+        }
+
+        watchSettings() {
+            this.availability = {};
+            this.settingsRead = 0;
+            this.updateWebModelLocks = createWebModelLockUpdater((values) =>
+                this.ui.updateWebModelLocks(values)
+            );
             this.syncSettings();
 
-            chrome.storage.onChanged.addListener((changes, area) => {
-                if (area === 'local') {
-                    if (TOOLBAR_MODEL_STORAGE_KEYS.some((key) => changes[key])) {
-                        this.syncSettings();
-                    }
-                    if (changes[TRANSLATION_TARGET_STORAGE_KEY]) {
-                        this.ui.restoreTranslationTargets?.();
-                    }
-                }
-            });
+            this.onStorageChanged = this.handleStorageChange.bind(this);
+            chrome.storage.onChanged.addListener(this.onStorageChanged);
 
-            window.addEventListener('gemini-toolbar-language-changed', () => {
+            this.onLanguageChanged = () => {
+                // Recreating the window clears the draft and cancels a pending request.
+                this.languageRefreshPending =
+                    this.ui.isWindowVisible() || this.ui.isWindowOpening?.();
+                if (this.languageRefreshPending) return;
                 this.ui.rebuildForLanguageChange();
                 this.syncSettings();
-            });
+            };
+            window.addEventListener('gemini-toolbar-language-changed', this.onLanguageChanged);
+        }
+
+        handleStorageChange(changes, area) {
+            if (area !== 'local') return;
+            if (WEB_AVAILABILITY_KEYS.some((key) => changes[key])) {
+                for (const key of WEB_AVAILABILITY_KEYS) {
+                    if (changes[key]) this.availability[key] = changes[key].newValue;
+                }
+                this.updateWebModelLocks(getWebModelLocks(this.availability));
+            }
+            if (TOOLBAR_MODEL_STORAGE_KEYS.some((key) => changes[key])) this.syncSettings();
+            if (changes[TRANSLATION_TARGET_STORAGE_KEY]) this.ui.restoreTranslationTargets?.();
         }
 
         async syncSettings() {
-            let result;
+            const readId = ++this.settingsRead;
+            let stored;
             try {
-                result = await chrome.storage.local.get(TOOLBAR_MODEL_STORAGE_KEYS);
+                stored = await chrome.storage.local.get([
+                    ...TOOLBAR_MODEL_STORAGE_KEYS,
+                    ...WEB_AVAILABILITY_KEYS,
+                ]);
             } catch (error) {
                 console.warn(
                     'Failed to sync toolbar provider/model settings:',
@@ -247,32 +248,16 @@
                 return;
             }
 
-            result = result || {};
+            // A slower read from the previous provider must not recreate its picker.
+            if (this.settingsRead !== readId) return;
+            stored = stored || {};
+            // A change received during the initial async read supersedes the stored value.
+            for (const key of WEB_AVAILABILITY_KEYS) {
+                if (!(key in this.availability)) this.availability[key] = stored[key];
+            }
+            this.updateWebModelLocks(getWebModelLocks(this.availability));
 
-            const settings = {
-                provider: result.geminiProvider,
-                useOfficialApi: result.geminiUseOfficialApi,
-                officialModel: result.geminiOfficialModel,
-                openaiModel: result.geminiOpenaiModel,
-                webThinkingLevel: result.geminiWebThinkingLevel,
-                dedicatedApiProviders: createDedicatedProviderSettings(result),
-            };
-
-            const provider =
-                result[TOOLBAR_PROVIDER_STORAGE_KEY] ||
-                settings.provider ||
-                (settings.useOfficialApi ? 'official' : 'web');
-            settings.provider = provider;
-            const selectedModel =
-                provider === 'openai'
-                    ? result[TOOLBAR_OPENAI_MODEL_STORAGE_KEY] ||
-                      result.geminiOpenaiSelectedModel ||
-                      result.geminiModel
-                    : getDedicatedProviderConfig(provider)
-                      ? getDedicatedSelectedModel(result, provider) ||
-                        result[TOOLBAR_MODEL_STORAGE_KEY] ||
-                        result.geminiModel
-                      : result[TOOLBAR_MODEL_STORAGE_KEY] || result.geminiModel;
+            const { settings, selectedModel } = getToolbarModelSettings(stored);
             this.ui.updateModelList(settings, selectedModel);
         }
 
@@ -319,122 +304,107 @@
         }
 
         async handleSummarizePage() {
-            // Always use the floating ask window so repeated shortcut presses stay
-            // visible. The old side-panel branch sent QUICK_ASK without opening UI,
-            // which looked like the shortcut stopped working after the first run.
-            this.actions.handleCancel();
-
-            const viewportW = window.innerWidth;
-            const viewportH = window.innerHeight;
-            const width = 400;
-            const height = 100;
-            const left = (viewportW - width) / 2;
-            const top = viewportH / 2 - 200;
-            const rect = {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-                width,
-                height,
-            };
-            const strings = window.GeminiToolbarStrings || {};
-            const model = this.ui.getSelectedModel();
+            const strings = window.GeminiToolbarStrings;
+            const message = this.actions.buildQuickAskMessage(
+                strings.prompts.summarizePage,
+                this.ui.getSelectedModel()
+            );
+            message.includePageContext = true;
 
             this.ui.hide();
-            await this.ui.showAskWindow(
-                rect,
+            const shown = await this.ui.showAskWindow(
+                centeredWindowAnchor(window.innerHeight / 2 - 200),
                 null,
-                strings.titles?.summarizePage || 'Summarize Page',
+                strings.titles.summarizePage,
                 null,
-                {
-                    hideInput: true,
-                    autoFocus: false,
-                }
+                { hideInput: true, autoFocus: false }
             );
-            this.suppressOutsideCloseUntil = Date.now() + 400;
-            this.forcePageContext = false;
-            this.ui.showLoading(strings.loading?.summarizePage || 'Summarizing page...');
+            if (shown === false) return;
 
-            this.lastSessionId = null;
             this.currentSelection = '';
-
-            const provider = this.ui.getProvider ? this.ui.getProvider() : 'web';
-            const message = {
-                action: 'QUICK_ASK',
-                text:
-                    strings.prompts?.summarizePage ||
-                    'Please provide a comprehensive yet concise summary of the main content of this webpage.',
-                model,
-                includePageContext: true,
-                provider,
-            };
-            if (provider === 'web' && this.ui.getWebThinkingLevel) {
-                message.webThinkingLevel = this.ui.getWebThinkingLevel();
-            }
-
-            this.actions.lastRequest = message;
-            this.actions.sendRuntimeMessage(message);
+            this.ui.showLoading(strings.loading.summarizePage);
+            this.actions.sendQuickAsk(message);
             this.visible = true;
         }
 
-        sendCaptureInitiationRequest() {
+        isCurrentCapture(requestId) {
+            return Boolean(requestId && requestId === this.capture?.requestId);
+        }
+
+        cancelCapture(requestId) {
+            if (this.isCurrentCapture(requestId)) this.capture = null;
+        }
+
+        async sendCaptureInitiationRequest() {
+            const requestId = globalThis.GeminiNexusIds.createPrefixedId('capture');
+            const mode = this.currentMode;
+            this.capture = { requestId, mode, provider: this.ui.getProvider() };
             try {
-                const result = chrome.runtime.sendMessage({ action: 'INITIATE_CAPTURE' });
-                result
-                    ?.then?.((response) => {
-                        if (response?.status === 'error') {
-                            this.showExtensionError(
-                                response.error || 'Could not start screen capture.'
-                            );
-                        }
-                    })
-                    ?.catch?.((error) => {
-                        this.showExtensionError(error?.message || String(error));
-                    });
+                const response = await chrome.runtime.sendMessage({
+                    action: 'INITIATE_CAPTURE',
+                    source: 'toolbar',
+                    requestId,
+                    mode,
+                });
+                if (response?.status === 'error') {
+                    throw new Error(response.error || 'Could not start screen capture.');
+                }
             } catch (error) {
+                if (!this.isCurrentCapture(requestId)) return;
+                this.capture = null;
                 this.showExtensionError(error?.message || String(error));
             }
         }
 
         async handleCropResult(request) {
-            const rect = {
-                left: window.innerWidth / 2 - 200,
-                top: 100,
-                right: window.innerWidth / 2 + 200,
-                bottom: 200,
-                width: 400,
-                height: 100,
-            };
-
-            const model = this.ui.getSelectedModel();
-
-            let finalImage = request.image;
-            if (window.GeminiImageCropper && request.area) {
-                try {
-                    finalImage = await window.GeminiImageCropper.crop(request.image, request.area);
-                } catch (error) {
-                    console.error('Crop failed in content script', error);
-                    // Surface the failure to the user (e.g. cross-origin canvas
-                    // taint) instead of silently falling back to the uncropped
-                    // image, which would send the whole screenshot for OCR/
-                    // translate and confuse the user about the selected region.
-                    this.ui?.showError?.(
-                        error?.message || 'Image crop failed. Try a different region or image.'
-                    );
-                    return;
-                }
+            // A local shortcut can supply an unnumbered crop when no capture is pending.
+            if (request.requestId) {
+                if (!this.isCurrentCapture(request.requestId)) return;
+            } else if (this.capture) {
+                return;
             }
-
-            if (this.currentMode === 'ocr') {
-                this.actions.handleImagePrompt(finalImage, rect, 'ocr', model);
-            } else if (this.currentMode === 'screenshot_translate') {
-                this.actions.handleImagePrompt(finalImage, rect, 'translate', model);
-            } else if (this.currentMode === 'snip') {
-                this.actions.handleImagePrompt(finalImage, rect, 'snip', model);
-            }
-
+            const mode = this.capture?.mode || this.currentMode;
+            if (!['ocr', 'screenshot_translate', 'snip'].includes(mode)) return;
+            // Consume the request before cropping. A new capture or ask invalidates this work.
+            const crop = { provider: this.capture?.provider ?? this.ui.getProvider() };
+            this.capture = crop;
             this.currentMode = 'ask';
+            const rect = centeredWindowAnchor(100);
+
+            let finalImage;
+            try {
+                if (!request.area || !window.GeminiImageCropper?.crop)
+                    throw new Error(window.GeminiToolbarStrings?.errors?.imageLoadFailed);
+                finalImage = await window.GeminiImageCropper.crop(request.image, request.area);
+            } catch (error) {
+                if (this.capture !== crop) return;
+                this.capture = null;
+                await this.showExtensionError(
+                    error?.message || 'Image crop failed. Try a different region or image.'
+                );
+                return;
+            }
+
+            if (this.capture !== crop) return;
+            this.capture = null;
+            if (crop.provider !== this.ui.getProvider()) {
+                await this.showExtensionError(
+                    window.GeminiToolbarStrings?.errors?.captureProviderChanged
+                );
+                return;
+            }
+            const model = this.ui.getSelectedModel();
+            if (mode === 'snip') {
+                this.actions.handleImageChat(
+                    finalImage,
+                    rect,
+                    window.GeminiToolbarStrings?.titles?.snip
+                );
+            } else {
+                const promptMode = mode === 'ocr' ? 'ocr' : 'translate';
+                this.actions.handleImagePrompt(finalImage, rect, promptMode, model);
+            }
+
             this.visible = true;
         }
 
@@ -463,9 +433,8 @@
 
             if (this.ui.isWindowVisible()) {
                 if (this.ui.isWindowPinned?.()) return;
-                // The collapsed strip exists so users can keep browsing while waiting.
+                // 等待首段回答时允许继续浏览网页。
                 if (this.ui.isWindowCollapsed?.()) return;
-                if (Date.now() < (this.suppressOutsideCloseUntil || 0)) return;
                 if (this.ui.isOutsideCloseSuppressed?.()) return;
                 this.handleAction('cancel_ask');
                 return;
@@ -505,9 +474,8 @@
         }
 
         handleSelectionClear() {
-            // Ask window show() awaits chrome.storage before becoming visible.
-            // Keep page-chat state across that gap so selectionclear cannot wipe it.
-            if (this.ui.isWindowVisible() || this.forcePageContext) {
+            // 浮窗读取尺寸时也要保留当前会话，防止选区清空事件误关窗口。
+            if (this.ui.isWindowVisible() || this.ui.isWindowOpening?.()) {
                 return;
             }
             this.currentSelection = '';
@@ -522,27 +490,14 @@
             if (provider === 'web') {
                 this.syncWebThinkingForModel(model, { saveIfChanged: true });
             }
-            if (provider === 'openai') {
-                saveToolbarSettings({ [TOOLBAR_OPENAI_MODEL_STORAGE_KEY]: model });
-                return;
-            }
-
-            const dedicatedKeys = getDedicatedProviderStorageKeys(provider);
-            if (dedicatedKeys) {
-                saveToolbarSettings({ [dedicatedKeys.selectedModel]: model });
-                return;
-            }
-
-            saveToolbarSettings({ [TOOLBAR_MODEL_STORAGE_KEY]: model });
+            saveToolbarSettings({ [getModelStorageKey(provider)]: model });
         }
 
         handleProviderChange(provider) {
             if (provider !== 'web') {
                 this.ui.updateWebThinkingToggle?.();
             } else {
-                this.syncWebThinkingForModel(this.ui.getSelectedModel?.(), {
-                    saveIfChanged: false,
-                });
+                this.syncWebThinkingForModel();
             }
             saveToolbarSettings({ [TOOLBAR_PROVIDER_STORAGE_KEY]: provider });
         }
@@ -551,57 +506,43 @@
             // 重新选择翻译语言时，如果当前正处在一次翻译会话（文本/截图翻译），
             // 自动用新语言重新生成翻译结果，其他模式（总结/解释/提问等）不受影响。
             if (!this.actions?.lastTranslationRequest) return;
-            if (this.ui && typeof this.ui.isWindowVisible === 'function') {
-                if (!this.ui.isWindowVisible()) return;
-            }
+            if (typeof this.ui?.isWindowVisible === 'function' && !this.ui.isWindowVisible())
+                return;
             this.actions.handleRetry();
         }
 
         syncWebThinkingForModel(
-            model = this.ui.getSelectedModel?.(),
-            { saveIfChanged = false } = {}
+            model = this.ui?.getSelectedModel?.(),
+            { saveIfChanged = false, toggle = false } = {}
         ) {
-            const webThinking = getWebThinking();
+            const webThinking = globalThis.GeminiNexusWebThinking || window.GeminiNexusWebThinking;
             if (!webThinking || !this.ui) return null;
 
             const provider = this.ui.getProvider ? this.ui.getProvider() : 'web';
-            if (provider !== 'web') {
+            if (provider !== 'web' || !webThinking.supportsWebThinking(model)) {
                 this.ui.updateWebThinkingToggle?.();
                 return null;
             }
 
             const previousLevel =
                 this.ui.getWebThinkingLevel?.() || webThinking.DEFAULT_WEB_THINKING_LEVEL;
-            const nextLevel = webThinking.normalizeWebThinkingLevelForModel(model, previousLevel);
+            const nextLevel = toggle
+                ? webThinking.getNextWebThinkingLevel(model, previousLevel)
+                : webThinking.normalizeWebThinkingLevelForModel(model, previousLevel);
             this.ui.setWebThinkingLevel?.(nextLevel);
 
-            if (saveIfChanged && previousLevel && previousLevel !== nextLevel) {
+            if (toggle || (saveIfChanged && previousLevel && previousLevel !== nextLevel)) {
                 saveToolbarSettings({ geminiWebThinkingLevel: nextLevel });
             }
-
             return nextLevel;
         }
 
         handleWebThinkingToggle() {
-            const webThinking = getWebThinking();
-            if (!webThinking || !this.ui) return;
-
-            const provider = this.ui.getProvider ? this.ui.getProvider() : 'web';
-            if (provider !== 'web') {
-                this.ui.updateWebThinkingToggle?.();
-                return;
-            }
-
-            const model = this.ui.getSelectedModel?.();
-            const currentLevel =
-                this.ui.getWebThinkingLevel?.() || webThinking.DEFAULT_WEB_THINKING_LEVEL;
-            const nextLevel = webThinking.getNextWebThinkingLevel(model, currentLevel);
-            this.ui.setWebThinkingLevel?.(nextLevel);
-            saveToolbarSettings({ geminiWebThinkingLevel: nextLevel });
+            this.syncWebThinkingForModel(this.ui?.getSelectedModel?.(), { toggle: true });
         }
 
-        handleAction(actionType, data) {
-            this.dispatcher.dispatch(actionType, data);
+        handleAction(actionType, actionPayload) {
+            this.dispatcher.dispatch(actionType, actionPayload);
         }
 
         async readSelectionAloud() {
@@ -636,29 +577,22 @@
             this.visible = false;
         }
 
-        hideAll() {
+        hideAll(requestId) {
+            const capture = this.isCurrentCapture(requestId) ? this.capture : null;
             this.ui.hideAll();
+            this.capture = capture;
             this.visible = false;
         }
 
         showGlobalInput(withPageContext = false) {
-            const viewportWidth = window.innerWidth;
-            const viewportHeight = window.innerHeight;
-            const width = 400;
-            const height = 100;
-
-            const left = (viewportWidth - width) / 2;
-            const top = viewportHeight / 2 - 200;
-
-            const rect = {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-                width,
-                height,
-            };
-
+            if (this.isGlobalInput && this.includePageContext === withPageContext) {
+                if (this.ui.isWindowOpening?.()) return;
+                if (this.ui.isWindowVisible()) {
+                    this.ui.view.elements.askInput.focus();
+                    return;
+                }
+            }
+            const rect = centeredWindowAnchor(window.innerHeight / 2 - 200);
             this.ui.hide();
             const strings = window.GeminiToolbarStrings || {};
 
@@ -667,45 +601,38 @@
                 title = strings.chatWithPage || 'Chat with Page';
             }
 
-            this.forcePageContext = withPageContext === true;
-            this.suppressOutsideCloseUntil = Date.now() + 400;
-            this.currentSelection = withPageContext ? '__PAGE_CONTEXT_FORCE__' : '';
+            // 打开窗口会同步重置会话，之后再设置本次提问的网页上下文。
+            void this.ui.showAskWindow(rect, null, title);
+            this.ui.setInputValue('');
+            this.currentSelection = '';
             this.lastSessionId = null;
             this.visible = true;
 
-            void this.ui.showAskWindow(rect, null, title);
-            this.ui.setInputValue('');
+            this.isGlobalInput = true;
+            this.includePageContext = withPageContext;
         }
 
-        clearForcePageContext() {
-            this.forcePageContext = false;
-            if (this.currentSelection === '__PAGE_CONTEXT_FORCE__') {
-                this.currentSelection = '';
-            }
-        }
-
-        showExtensionError(message) {
-            const width = 400;
-            const height = 100;
-            const left = (window.innerWidth - width) / 2;
-            const top = Math.max(24, window.innerHeight / 2 - 200);
-            const rect = {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-                width,
-                height,
-            };
+        async showExtensionError(message) {
+            const rect = centeredWindowAnchor(Math.max(24, window.innerHeight / 2 - 200));
             const strings = window.GeminiToolbarStrings || {};
 
-            this.ui.showAskWindow(rect, null, strings.error || 'Gemini Nexus');
+            const shown = await this.ui.showAskWindow(rect, null, strings.error || 'Gemini Nexus');
+            if (shown === false) return;
             this.ui.showError(message || 'Could not open Gemini Nexus');
             this.visible = true;
         }
+
         destroy() {
-            // Tear down document-level listeners so a forced re-injection or
-            // language change does not stack duplicates.
+            this.capture = null;
+            this.settingsRead++;
+            this.updateWebModelLocks(null);
+            chrome.storage.onChanged.removeListener(this.onStorageChanged);
+            window.removeEventListener('gemini-toolbar-language-changed', this.onLanguageChanged);
+            this.streamHandler.destroy();
+            this.speechReader.stop();
+            this.dispatcher.cancelPendingImageAction?.();
+            this.actions.handleCancel?.();
+            this.ui.destroy();
             if (this.selectionObserver && typeof this.selectionObserver.disconnect === 'function') {
                 this.selectionObserver.disconnect();
             }
@@ -713,6 +640,7 @@
 
             if (this.imageDetector && typeof this.imageDetector.setEnabled === 'function') {
                 this.imageDetector.setEnabled(false);
+                this.imageDetector.cancelHide();
             }
             this.imageDetector = null;
 

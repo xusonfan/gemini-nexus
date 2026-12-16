@@ -3,6 +3,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 async function installShortcuts() {
+    // The manifest lists shared/config/constants_global.js before content/shortcuts.js
+    // in the same content_scripts entry, so load it first the way the page does.
+    await import('../shared/config/constants_global.js');
     await import('./shortcuts.js');
 }
 
@@ -59,6 +62,61 @@ describe('ShortcutManager', () => {
         expect(
             shortcuts.match(createKeyboardEvent('ø', { altKey: true, code: 'KeyO' }), 'Alt+O')
         ).toBe(true);
+    });
+
+    it.each([
+        ['Alt+Space', ' ', ''],
+        ['Alt+Space', ' ', 'Space'],
+        ['Alt+Plus', '+', 'NumpadAdd'],
+        ['Alt++', '+', 'NumpadAdd'],
+    ])('recognizes the recorded shortcut %s for %s', (shortcut, key, code) => {
+        storageChangeListener({ geminiShortcuts: { newValue: { openPanel: shortcut } } }, 'local');
+        document.dispatchEvent(createKeyboardEvent(key, { altKey: true, code }));
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'TOGGLE_SIDE_PANEL',
+        });
+    });
+
+    it('leaves input method, repeated and already handled keydowns alone', () => {
+        for (const props of [
+            { isComposing: true },
+            { keyCode: 229 },
+            { which: 229 },
+            { key: 'Process' },
+            { repeat: true },
+        ]) {
+            const event = new KeyboardEvent('keydown', {
+                key: 'g',
+                code: 'KeyG',
+                altKey: true,
+                cancelable: true,
+                ...props,
+            });
+            document.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+        }
+        const handled = createKeyboardEvent('g', { altKey: true });
+        handled.preventDefault();
+        document.dispatchEvent(handled);
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('leaves Option input in an open shadow root alone', () => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const input = document.createElement('input');
+        host.attachShadow({ mode: 'open' }).append(input);
+        input.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'ø',
+                code: 'KeyO',
+                altKey: true,
+                composed: true,
+                bubbles: true,
+            })
+        );
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+        host.remove();
     });
 
     it('toggles the side panel for the configured shortcut', () => {
@@ -182,8 +240,9 @@ describe('ShortcutManager', () => {
                 openPanel: 'Alt+G',
                 summarizePage: 'Alt+Shift+G',
                 pageChat: 'Alt+Shift+Q',
-                browserControl: 'Ctrl+B',
+                browserControl: 'Alt+Shift+B',
                 ocrCapture: 'Alt+O',
+                snipCapture: 'Alt+S',
             },
         });
     });
@@ -219,8 +278,9 @@ describe('ShortcutManager', () => {
                 openPanel: 'Alt+G',
                 summarizePage: 'Alt+Shift+G',
                 pageChat: 'Alt+Shift+Q',
-                browserControl: 'Ctrl+B',
+                browserControl: 'Alt+Shift+B',
                 ocrCapture: 'Alt+O',
+                snipCapture: 'Alt+S',
             },
         });
     });
@@ -251,6 +311,32 @@ describe('ShortcutManager', () => {
         });
     });
 
+    it('starts local snip capture for the configured shortcut', () => {
+        const event = createKeyboardEvent('S', { altKey: true });
+
+        document.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            action: 'START_SNIP_FROM_SHORTCUT',
+            mode: 'snip',
+            source: 'local',
+        });
+    });
+
+    it('starts local snip capture for macOS option-modified letter keys', () => {
+        const event = createKeyboardEvent('ß', { altKey: true, code: 'KeyS' });
+
+        document.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            action: 'START_SNIP_FROM_SHORTCUT',
+            mode: 'snip',
+            source: 'local',
+        });
+    });
+
     it('does not intercept page shortcuts while typing in editable fields', () => {
         const input = document.createElement('input');
         document.body.appendChild(input);
@@ -262,7 +348,7 @@ describe('ShortcutManager', () => {
         expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     });
 
-    it('opens quick ask while typing in editable fields', () => {
+    it('does not intercept quick ask while typing in editable fields to protect character entry', () => {
         const controller = {
             showGlobalInput: vi.fn(),
         };
@@ -274,11 +360,11 @@ describe('ShortcutManager', () => {
 
         input.dispatchEvent(event);
 
-        expect(event.defaultPrevented).toBe(true);
-        expect(controller.showGlobalInput).toHaveBeenCalledWith();
+        expect(event.defaultPrevented).toBe(false);
+        expect(controller.showGlobalInput).not.toHaveBeenCalled();
     });
 
-    it('starts OCR capture while typing in editable fields', () => {
+    it('does not intercept OCR capture while typing in editable fields to protect character entry', () => {
         const input = document.createElement('input');
         document.body.appendChild(input);
         input.focus();
@@ -286,12 +372,8 @@ describe('ShortcutManager', () => {
 
         input.dispatchEvent(event);
 
-        expect(event.defaultPrevented).toBe(true);
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
-            action: 'START_AREA_OCR_FROM_SHORTCUT',
-            mode: 'ocr',
-            source: 'local',
-        });
+        expect(event.defaultPrevented).toBe(false);
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     });
 
     it('routes quick ask through the background shortcut command when no controller is attached', () => {
@@ -373,7 +455,7 @@ describe('ShortcutManager', () => {
         };
         window.GeminiShortcuts.setController(controller);
 
-        document.dispatchEvent(createKeyboardEvent('B', { ctrlKey: true }));
+        document.dispatchEvent(createKeyboardEvent('B', { altKey: true, shiftKey: true }));
         await Promise.resolve();
 
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
@@ -418,5 +500,16 @@ describe('ShortcutManager', () => {
         expect(chrome.storage.onChanged.addListener).not.toHaveBeenCalled();
         expect(addEventListenerSpy).not.toHaveBeenCalledWith('keydown', expect.any(Function), true);
         addEventListenerSpy.mockRestore();
+    });
+
+    it('cleans up and self-destructs when keydown fires after extension context is invalidated', () => {
+        const shortcuts = window.GeminiShortcuts;
+        const destroySpy = vi.spyOn(shortcuts, 'destroy');
+        globalThis.chrome.runtime.id = undefined;
+
+        document.dispatchEvent(createKeyboardEvent('G', { altKey: true }));
+
+        expect(destroySpy).toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     });
 });

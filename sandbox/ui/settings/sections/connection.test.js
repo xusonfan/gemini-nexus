@@ -34,6 +34,42 @@ function createConnectionSectionHarness() {
 }
 
 describe('ConnectionSection MCP tool cache', () => {
+    it('keeps the selected server and other working options when a saved entry is malformed', () => {
+        const { section } = createConnectionSectionHarness();
+        const select = document.createElement('select');
+        section.elements.mcpServerSelect = select;
+        const working = {
+            id: 'chosen',
+            name: 'Docs',
+            url: 'https://docs.test/mcp',
+            enabled: false,
+        };
+        const stored = [null, { name: 5 }, { id: 'first', name: 'Other' }, working, { url: {} }];
+        section.setData({ mcpServers: stored, mcpActiveServerId: 'chosen' });
+        expect([...select.options].map((option) => option.textContent)).toEqual(['Other', 'Docs']);
+        expect(select.value).toBe('chosen');
+        expect(section._getActiveServer()).toMatchObject(working);
+        expect(stored).toHaveLength(5);
+    });
+
+    it('uses the configured legacy endpoint if no stored server is usable', () => {
+        const { section } = createConnectionSectionHarness();
+        section.setData({
+            mcpServers: [null],
+            mcpServerUrl: 'https://docs.test/sse',
+            mcpTransport: 'sse',
+        });
+        expect(section._getActiveServer()).toMatchObject({
+            url: 'https://docs.test/sse',
+            transport: 'sse',
+        });
+        section.setData({ mcpServers: [false], mcpServerUrl: 123, mcpTransport: {} });
+        expect(section._getActiveServer()).toMatchObject({
+            url: expect.any(String),
+            transport: 'streamable-http',
+        });
+    });
+
     it('creates readable unique MCP server ids', () => {
         const id = createMcpServerId();
 
@@ -118,7 +154,7 @@ describe('ConnectionSection provider visibility', () => {
         expect(section.elements.dedicatedApiKey.value).toBe('deepseek-key');
         expect(section.elements.dedicatedApiModel.value).toBe('deepseek-v4-pro');
         expect(section.elements.dedicatedApiThinkingLevel.value).toBe('high');
-        expect(section.elements.dedicatedApiRefreshModels.hidden).toBe(true);
+        expect(section.elements.dedicatedApiRefreshModels.hidden).toBe(false);
         expect(section.elements.dedicatedApiWebSearchRow.hidden).toBe(true);
         expect(section.elements.dedicatedApiProviderRoutingRow.hidden).toBe(true);
     });
@@ -160,33 +196,6 @@ describe('ConnectionSection provider visibility', () => {
         expect(section.elements.dedicatedApiProviderRoutingRow.hidden).toBe(false);
         expect(section.elements.dedicatedApiRefreshModels.hidden).toBe(false);
         expect(section.elements.dedicatedApiProviderRouting.value).toBe('{"order":["openai"]}');
-    });
-
-    it('applies refreshed provider models to the active dedicated API form', () => {
-        const section = Object.create(ConnectionSection.prototype);
-        section.activeProvider = 'openrouter';
-        section.dedicatedApiProviders = {
-            openrouter: {
-                provider: 'openrouter',
-                selectedModel: 'missing-model',
-            },
-        };
-        section.elements = {
-            dedicatedApiModel: document.createElement('input'),
-            dedicatedApiRefreshModels: document.createElement('button'),
-            dedicatedApiModelListStatus: document.createElement('div'),
-        };
-
-        section.setProviderModelList('openrouter', ['openai/gpt-5.2', 'anthropic/claude']);
-
-        expect(section.elements.dedicatedApiModel.value).toBe('openai/gpt-5.2, anthropic/claude');
-        expect(section.dedicatedApiProviders.openrouter).toEqual(
-            expect.objectContaining({
-                model: 'openai/gpt-5.2, anthropic/claude',
-                selectedModel: '',
-            })
-        );
-        expect(section.elements.dedicatedApiModelListStatus.textContent).toBe('Loaded 2 models.');
     });
 
     it('restores and reads the Gemini Web temporary chat checkbox', () => {

@@ -1,6 +1,7 @@
+import { isImeEvent } from '../../../core/input_helpers.js';
 import { getSettingsElement } from '../dom.js';
 
-const CLEAR_SHORTCUT_KEYS = new Set(['Escape', 'Backspace', 'Delete']);
+const CLEAR_SHORTCUT_KEYS = new Set(['Backspace', 'Delete']);
 
 function displayShortcutValue(value, fallback) {
     if (value === '') return '';
@@ -16,9 +17,9 @@ function getShortcutKey(event) {
     const digitMatch = code.match(/^Digit([0-9])$/);
     if (digitMatch) return digitMatch[1];
 
-    let normalizedKey = event.key.toUpperCase();
-    if (normalizedKey === ' ') normalizedKey = 'Space';
-    return normalizedKey;
+    if (event.key === ' ' || code === 'Space') return 'Space';
+    if (event.key === '+') return 'Plus';
+    return event.key.toUpperCase();
 }
 
 export class ShortcutsSection {
@@ -36,6 +37,7 @@ export class ShortcutsSection {
             inputSummarizePage: getSettingsElement('shortcut-summarize-page'),
             inputBrowserControl: getSettingsElement('shortcut-browser-control'),
             inputOcrCapture: getSettingsElement('shortcut-ocr-capture'),
+            inputSnipCapture: getSettingsElement('shortcut-snip-capture'),
         };
     }
 
@@ -46,11 +48,15 @@ export class ShortcutsSection {
         this.setupShortcutInput(this.elements.inputSummarizePage);
         this.setupShortcutInput(this.elements.inputBrowserControl);
         this.setupShortcutInput(this.elements.inputOcrCapture);
+        this.setupShortcutInput(this.elements.inputSnipCapture);
     }
 
     setupShortcutInput(inputEl) {
         if (!inputEl) return;
         inputEl.addEventListener('keydown', (event) => {
+            if (event.defaultPrevented || event.repeat || isImeEvent(event)) return;
+            // Preserve browser focus traversal and let Escape reach the settings dialog.
+            if (event.key === 'Tab' || event.key === 'Escape') return;
             event.preventDefault();
             event.stopPropagation();
 
@@ -95,7 +101,7 @@ export class ShortcutsSection {
         if (this.elements.inputBrowserControl) {
             this.elements.inputBrowserControl.value = displayShortcutValue(
                 shortcuts.browserControl,
-                'Ctrl+B'
+                'Alt+Shift+B'
             );
         }
         if (this.elements.inputOcrCapture) {
@@ -103,6 +109,9 @@ export class ShortcutsSection {
                 shortcuts.ocrCapture,
                 'Alt+O'
             );
+        }
+        if (this.elements.inputSnipCapture) {
+            this.elements.inputSnipCapture.value = displayShortcutValue(shortcuts.snipCapture, 'Alt+S');
         }
     }
 
@@ -114,6 +123,7 @@ export class ShortcutsSection {
             inputSummarizePage,
             inputBrowserControl,
             inputOcrCapture,
+            inputSnipCapture,
         } = this.elements;
         return {
             quickAsk: inputQuickAsk?.value ?? '',
@@ -122,6 +132,7 @@ export class ShortcutsSection {
             summarizePage: inputSummarizePage?.value ?? '',
             browserControl: inputBrowserControl?.value ?? '',
             ocrCapture: inputOcrCapture?.value ?? '',
+            snipCapture: inputSnipCapture?.value ?? '',
         };
     }
 }

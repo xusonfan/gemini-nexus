@@ -39,20 +39,6 @@ export const TemplateIcons = {
             <path d="M12 19h8"></path>
         </svg>
     `,
-    CHEVRON_LEFT: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 18 9 12 15 6"></polyline>
-        </svg>
-    `,
-    CHEVRON_RIGHT: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"></polyline>
-        </svg>
-    `,
     CLOSE: icon`
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
             stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -149,24 +135,27 @@ export const TemplateIcons = {
         </svg>
     `,
     SIDEBAR_TOGGLE: icon`
-        <svg class="sidebar-toggle-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" x2="20" y1="8" y2="8"></line>
-            <line x1="4" x2="14" y1="16" y2="16"></line>
-        </svg>
-    `,
+    <svg class="sidebar-toggle-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <rect x="2.75" y="4" width="18.5" height="16" rx="3"></rect>
+        <path d="M9 4v16"></path>
+    </svg>`,
     NEW_CHAT: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <g transform="translate(12 12) scale(1.1) translate(-12 -12)">
-                <path d="M13 4H6a2 2 0 0 0-2 2v13l4-3h10a2 2 0 0 0 2-2v-3"/>
-                <path d="M18 3.5v5"/>
-                <path d="M15.5 6h5"/>
-            </g>
-        </svg>
-    `,
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6"/>
+        <path d="m17.2 3.4-8.1 8.1-.8 4.2 4.2-.8 8.1-8.1a2.4 2.4 0 0 0-3.4-3.4Z"/>
+    </svg>`,
+    THEME_SYSTEM: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <rect x="2.5" y="4" width="19" height="13.5" rx="2.6"/><path d="M8 21h8m-4-3v3"/>
+        </svg>`,
+    THEME_LIGHT: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        </svg>`,
+    THEME_DARK: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.8 14.2A9.1 9.1 0 0 1 9.8 3.1a9.1 9.1 0 1 0 11 11.1Z"/>
+        </svg>`,
     NEW_GROUP: icon`
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -206,25 +195,6 @@ export const TemplateIcons = {
             <path d="M21 3v5h-5"></path>
             <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
             <path d="M3 8v5h5"></path>
-        </svg>
-    `,
-    FORK: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="18" r="3"></circle>
-            <circle cx="6" cy="6" r="3"></circle>
-            <circle cx="18" cy="6" r="3"></circle>
-            <path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"></path>
-            <path d="M12 12v3"></path>
-        </svg>
-    `,
-    CONTINUE: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polygon points="10 8 16 12 10 16 10 8"></polygon>
         </svg>
     `,
     TRASH: icon`
@@ -390,14 +360,6 @@ export const TemplateIcons = {
             <path d="M18 22V8a2 2 0 0 0-2-2H2"></path>
         </svg>
     `,
-    /* Five-point star: GitHub star call-to-action in the empty state. */
-    STAR: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"></path>
-        </svg>
-    `,
     /* Image frame: "capture selection as an image attachment". */
     CAPTURE_IMAGE: icon`
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
@@ -418,16 +380,6 @@ export const TemplateIcons = {
             <path d="M10 6.5h.01"></path>
             <path d="M7 13h10"></path>
             <path d="M7 17h6"></path>
-        </svg>
-    `,
-    TAB_STACK: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <rect x="7" y="3" width="14" height="12" rx="2"></rect>
-            <path d="M7 7h14"></path>
-            <path d="M3 8v11a2 2 0 0 0 2 2h12"></path>
-            <path d="M3 12h4"></path>
         </svg>
     `,
     ZAP: icon`
@@ -480,17 +432,6 @@ export const TemplateIcons = {
             stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path>
             <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle>
-        </svg>
-    `,
-    PALETTE: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12c0 2 1 3 2.5 4.5.75.75 1.5 1.5 1.5 2.5.003 1.644 1.356 3 3 3H12z"></path>
-            <circle cx="7.5" cy="10.5" r="1.5" stroke="none" fill="currentColor"></circle>
-            <circle cx="11.5" cy="7.5" r="1.5" stroke="none" fill="currentColor"></circle>
-            <circle cx="16.5" cy="9.5" r="1.5" stroke="none" fill="currentColor"></circle>
-            <circle cx="15.5" cy="14.5" r="1.5" stroke="none" fill="currentColor"></circle>
         </svg>
     `,
     /* AMC SettingsSidebar: interface LayoutPanelLeft, shortcuts Command — lucide */

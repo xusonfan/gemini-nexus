@@ -67,7 +67,6 @@
                     summarize: getToolbarElement('btn-summarize'),
                     generateImage: getToolbarElement('btn-generate-image'),
                     readSelection: getToolbarElement('btn-read-selection'),
-                    customSelectionMore: getToolbarElement('btn-custom-selection-more'),
                     headerExpand: getToolbarElement('btn-header-expand'),
                     headerPin: getToolbarElement('btn-header-pin'),
                     headerClose: getToolbarElement('btn-header-close'),
@@ -127,8 +126,11 @@
         toggleWindowPinned() {
             return this.windowView.togglePinned();
         }
-        showLoading(msg) {
-            this.windowView.showLoading(msg);
+        showLoading(loadingMessage) {
+            this.windowView.showLoading(loadingMessage);
+        }
+        showWebProgress(message) {
+            this.windowView.showWebProgress(message);
         }
 
         showResult(text, title, isStreaming) {
@@ -189,15 +191,6 @@
             }
         }
 
-        setSelectedModel(model) {
-            const Layout = window.GeminiViewLayout;
-            if (this.elements.askModelSelect && model) {
-                this.elements.askModelSelect.value = model;
-                if (Layout && Layout.resizeSelect)
-                    Layout.resizeSelect(this.elements.askModelSelect);
-            }
-        }
-
         updateModelOptions(options, selectedValue) {
             const select = this.elements.askModelSelect;
             if (!select) return;
@@ -207,6 +200,7 @@
                 const optionElement = document.createElement('option');
                 optionElement.value = option.value;
                 optionElement.textContent = option.label;
+                optionElement.disabled = option.disabled === true;
                 select.appendChild(optionElement);
             });
 

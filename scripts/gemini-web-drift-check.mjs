@@ -26,6 +26,7 @@ export const GEMINI_WEB_EXPECTATIONS = Object.freeze({
         'THINKING_LEVEL_STANDARD',
         'THINKING_LEVEL_EXTENDED',
         'THINKING_LEVEL_DEEP_THINK',
+        'THINKING_LEVEL_MEDIUM',
     ]),
     temporaryChatMarkers: Object.freeze([
         'gemini_chat_temp',
@@ -37,13 +38,13 @@ export const GEMINI_WEB_EXPECTATIONS = Object.freeze({
 
 function extractConfiguredModelHashes() {
     const catalog =
-        /** @type {{ GeminiNexusWebModelCatalog: { getSupportedWebModelValues: () => string[] } }} */ (
+        /** @type {{ GeminiNexusWebModelCatalog: { getLegacyWebModelValues: () => string[] } }} */ (
             /** @type {unknown} */ (globalThis)
         ).GeminiNexusWebModelCatalog;
 
-    return /** @type {{ getSupportedWebModelValues: () => string[] }} */ (
+    return /** @type {{ getLegacyWebModelValues: () => string[] }} */ (
         catalog
-    ).getSupportedWebModelValues();
+    ).getLegacyWebModelValues();
 }
 
 /**
@@ -181,10 +182,12 @@ export function inspectGeminiWebSources({ html = '', script = '' } = {}) {
         script: script ? inspectScript(script) : null,
     };
 
+    const failures = buildFailures(report);
+
     return {
         ...report,
-        ok: buildFailures(report).length === 0,
-        failures: buildFailures(report),
+        ok: failures.length === 0,
+        failures,
     };
 }
 

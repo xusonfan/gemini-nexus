@@ -3,6 +3,26 @@ import { t } from '../core/i18n.js';
 const COLLAPSED_RECENT_PANEL_WIDTH = 320;
 const COLLAPSED_RECENT_PANEL_MARGIN = 16;
 
+export function bindPopoverEvents(controller) {
+    const { collapsedRecentBtn: button, collapsedRecentPopover: popover } = controller;
+    const open = () => controller.openCollapsedRecentPopover();
+    const scheduleClose = () => controller.scheduleCollapsedRecentClose();
+    const reposition = () => controller.positionCollapsedRecentPopover();
+
+    button?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        controller.toggleCollapsedRecentPopover();
+    });
+    button?.addEventListener('mouseenter', open);
+    button?.addEventListener('focus', open);
+    button?.addEventListener('mouseleave', scheduleClose);
+    button?.addEventListener('blur', scheduleClose);
+    popover?.addEventListener('mouseenter', () => controller.clearCollapsedRecentCloseTimer());
+    popover?.addEventListener('mouseleave', scheduleClose);
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+}
+
 export function getRecentSessions(controller) {
     return [...(controller.allSessions || [])]
         .filter((session) => session.id !== controller.currentSessionId)
@@ -121,7 +141,12 @@ export function renderCollapsedRecentPopover(controller) {
     if (recentSessions.length === 0) {
         const emptyState = document.createElement('div');
         emptyState.className = 'collapsed-recent-empty';
-        emptyState.textContent = t('noConversations');
+        emptyState.dataset.i18n = controller.allSessions.length
+            ? 'noOtherConversations'
+            : 'noConversations';
+        emptyState.textContent = controller.allSessions.length
+            ? t('noOtherConversations')
+            : t('noConversations');
         fragment.appendChild(emptyState);
         controller.collapsedRecentPopover.replaceChildren(fragment);
         return;

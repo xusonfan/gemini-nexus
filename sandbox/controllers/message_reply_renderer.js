@@ -89,13 +89,12 @@ export function renderGeminiReply(handler, session, request) {
                 }
             }
 
-            // For error replies, mark the bubble as an error so the render
-            // layer can style it differently (error color, retry button).
+            // Error replies get the error tint on the already-rendered bubble.
             if (
                 request.status === 'error' &&
                 typeof handler.streamingBubble.markError === 'function'
             ) {
-                handler.streamingBubble.markError(request.errorKind, request.retryable);
+                handler.streamingBubble.markError({ webSent: request.webSent === true });
             }
 
             handler.streamingBubble = null;
@@ -129,6 +128,7 @@ export function renderGeminiReply(handler, session, request) {
             isError: request.status === 'error',
             errorKind: request.status === 'error' ? request.errorKind : undefined,
             retryable: request.status === 'error' ? request.retryable : undefined,
+            ...(request.status === 'error' && request.webSent === true && { webSent: true }),
         }
     );
 }

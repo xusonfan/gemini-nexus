@@ -22,6 +22,22 @@ describe('getConnectionSettings', () => {
         vi.restoreAllMocks();
     });
 
+    it('reads the saved model for the requested provider, ignoring the shared legacy key', async () => {
+        storedSettings = {
+            geminiProvider: 'web',
+            geminiModel: 'argon',
+            geminiWebSelectedModel: '8c46e95b1a07cecc',
+            geminiOfficialSelectedModel: 'gemini-4-neon',
+        };
+        expect((await getConnectionSettings()).selectedModel).toBe('auto');
+        expect((await getConnectionSettings({ provider: 'official' })).selectedModel).toBe(
+            'gemini-4-neon'
+        );
+        expect(chrome.storage.local.get).toHaveBeenCalledWith(
+            expect.arrayContaining(['geminiOfficialSelectedModel', 'geminiWebSelectedModel'])
+        );
+    });
+
     it('rotates official API keys from the stored pointer and wraps to the first key', async () => {
         storedSettings = {
             geminiProvider: 'official',
@@ -89,6 +105,17 @@ describe('getConnectionSettings', () => {
                 webThinkingLevel: 'minimal',
             })
         );
+    });
+
+    it('reads the current Web account for each request after account settings change', async () => {
+        storedSettings = { geminiAccountIndices: '2,3', geminiAccountPointer: 1 };
+        expect((await getConnectionSettings()).webAccountIndex).toBe('3');
+        expect(chrome.storage.local.get).toHaveBeenCalledWith(
+            expect.arrayContaining(['geminiAccountIndices', 'geminiAccountPointer'])
+        );
+        storedSettings.geminiAccountIndices = '7';
+        expect((await getConnectionSettings()).webAccountIndex).toBe('7');
+        expect(chrome.storage.local.set).not.toHaveBeenCalled();
     });
 
     it('restores the Gemini Web temporary chat switch', async () => {
@@ -159,6 +186,7 @@ describe('getConnectionSettings', () => {
         const settings = await getConnectionSettings();
 
         expect(settings.provider).toBe('web');
+        expect(settings.webAccountIndex).toBeUndefined();
         expect(settings.openaiBaseUrl).toBe('');
         expect(settings.openaiApiKey).toBe('');
         expect(settings.openaiModel).toBe('');

@@ -1,8 +1,6 @@
 (function () {
     window.GeminiStyles = window.GeminiStyles || {};
     window.GeminiStyles.PanelFooter = `
-        /* --- Footer: follow-up input + icon actions in one row --- */
-
         .window-footer {
             flex-shrink: 0;
             background: var(--gnx-bg);

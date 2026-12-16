@@ -1,4 +1,6 @@
 import { generateUUID } from '../../shared/utils/index.js';
+import { withHistoryWriteLock } from '../../shared/data_management/history_lock.js';
+import { mergeSessionEdit } from '../../shared/data_management/session_edit.js';
 import {
     getImageAttachmentDataUrls,
     normalizeUserAttachments,
@@ -14,22 +16,6 @@ async function saveSessionsAndNotify(geminiSessions) {
             sessions: geminiSessions,
         })
         .catch(() => {});
-}
-
-// Serialize all read-modify-write mutations so concurrent saves cannot
-// clobber each other (e.g. a streaming AI completion racing the next user
-// input would otherwise both read the same snapshot and the loser's write
-// silently drops the winner's changes).
-let writeQueue = Promise.resolve();
-function withSerializedWrite(operation) {
-    const run = writeQueue.then(operation, operation);
-    // Swallow rejection so a failed operation never poisons the chain; the
-    // operation itself is responsible for surfacing errors to its caller.
-    writeQueue = run.then(
-        () => undefined,
-        () => undefined
-    );
-    return run;
 }
 
 // Reads geminiSessions defensively: a malformed stored value (e.g. null)
@@ -61,6 +47,7 @@ function createAiHistoryMessage(result) {
         thoughtSignature: result.thoughtSignature, // Save context signature for Gemini 3
         officialContent: result.officialContent || null,
         suppressCopy: result.suppressCopy === true,
+        ...(result.webSent === true && { webSent: true, retryable: false }),
     };
 }
 
@@ -72,19 +59,6 @@ function isDeletedSessionId(sessionId, deletedSessionIds) {
     return Boolean(sessionId && deletedSessionIds?.[sessionId]);
 }
 
-function mergeCurrentSessionMetadata(currentSession, sessionSnapshot) {
-    if (!currentSession) return sessionSnapshot;
-
-    const nextSession = { ...sessionSnapshot };
-    if (Object.prototype.hasOwnProperty.call(currentSession, 'isPinned')) {
-        nextSession.isPinned = currentSession.isPinned === true;
-    }
-    if (Object.prototype.hasOwnProperty.call(currentSession, 'groupId')) {
-        nextSession.groupId = currentSession.groupId || null;
-    }
-    return nextSession;
-}
-
 /**
  * Saves a completed interaction to the chat history in local storage.
  * @param {string} text - The user's prompt.
@@ -94,7 +68,7 @@ function mergeCurrentSessionMetadata(currentSession, sessionSnapshot) {
  * @returns {object} The new session object or null on error.
  */
 export async function saveToHistory(text, result, filesObj = null, options = {}) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
 
@@ -145,7 +119,7 @@ export async function saveToHistory(text, result, filesObj = null, options = {})
  * @param {object} result
  */
 export async function appendAiMessage(sessionId, result) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
             const sessionIndex = geminiSessions.findIndex(
@@ -172,7 +146,7 @@ export async function appendAiMessage(sessionId, result) {
 }
 
 export async function appendTurnToHistory(sessionId, text, result, filesObj = null) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             if (!sessionId || !result || result.status !== 'success') return null;
 
@@ -206,7 +180,7 @@ export async function appendTurnToHistory(sessionId, text, result, filesObj = nu
 }
 
 export async function appendRawMessages(sessionId, messages) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             if (!sessionId || !Array.isArray(messages) || messages.length === 0) return false;
 
@@ -265,7 +239,7 @@ export async function appendAiMessageIfDisplayable(sessionId, result) {
  * @param {object} metadata - Optional structured metadata for non-chat UI rows.
  */
 export async function appendUserMessage(sessionId, text, images = null, metadata = null) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
             const sessionIndex = geminiSessions.findIndex(
@@ -314,7 +288,7 @@ export async function appendUserMessage(sessionId, text, images = null, metadata
  * @param {object} sessionSnapshot
  */
 export async function replaceSessionSnapshot(sessionSnapshot) {
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             if (
                 !sessionSnapshot ||
@@ -341,10 +315,10 @@ export async function replaceSessionSnapshot(sessionSnapshot) {
             }
 
             const currentSession = sessionIndex !== -1 ? geminiSessions[sessionIndex] : null;
-            const nextSession = {
-                ...mergeCurrentSessionMetadata(currentSession, sessionSnapshot),
-                timestamp: sessionSnapshot.timestamp || Date.now(),
-            };
+            const nextSession = mergeSessionEdit(currentSession, sessionSnapshot);
+            if (!nextSession) return false;
+            if (nextSession === currentSession) return true;
+            nextSession.timestamp ||= Date.now();
 
             if (sessionIndex !== -1) {
                 geminiSessions.splice(sessionIndex, 1);
@@ -377,7 +351,7 @@ export async function getSessionContextSummary(sessionId) {
 export async function updateSessionContextSummary(sessionId, contextSummary) {
     if (!sessionId || !contextSummary) return false;
 
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
             const sessionIndex = geminiSessions.findIndex(
@@ -404,7 +378,7 @@ export async function updateSessionContextSummary(sessionId, contextSummary) {
 // longer exist. This makes the invalidation explicit and direct.
 export async function invalidateSessionContextSummary(sessionId) {
     if (!sessionId) return false;
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
             const sessionIndex = geminiSessions.findIndex(
@@ -428,7 +402,7 @@ export async function updateSessionTitle(sessionId, title) {
         .trim();
     if (!sessionId || !cleanTitle) return false;
 
-    return withSerializedWrite(async () => {
+    return withHistoryWriteLock(async () => {
         try {
             const geminiSessions = await readSessions();
             const sessionIndex = geminiSessions.findIndex(

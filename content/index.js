@@ -19,8 +19,23 @@
     const settingsSync = window.GeminiContentSettingsSync;
 
     function removeStalePageHosts() {
-        document.getElementById('gemini-nexus-toolbar-host')?.remove();
-        document.querySelectorAll('.gemini-bubble-host').forEach((node) => node.remove());
+        document
+            .querySelectorAll(
+                '#gemini-nexus-toolbar-host[data-gemini-nexus-ui="toolbar"], .gemini-bubble-host'
+            )
+            .forEach((node) => node.remove());
+    }
+
+    function ensureFloatingBubble(toolbar) {
+        const bubble = window.GeminiNexusFloatingBubbleInstance;
+        if (bubble) {
+            if (bubble.host && !bubble.host.isConnected) document.body.append(bubble.host);
+            return;
+        }
+        if (!Bubble) return;
+        const floatingBubble = new Bubble(toolbar);
+        floatingBubble.init();
+        window.GeminiNexusFloatingBubbleInstance = floatingBubble;
     }
 
     function clearReadyState() {
@@ -39,17 +54,16 @@
         window.GeminiNexusFloatingBubbleInstance = null;
         window.GeminiContentSettingsSyncInitialized = false;
         window.GeminiNexusContentReady = false;
-        removeStalePageHosts();
     }
 
     function canReuseReadyInstance() {
-        if (window.GeminiNexusContentReady !== true) return false;
-        if (!isExtensionContextValid()) return false;
-        if (!document.getElementById('gemini-nexus-toolbar-host')) return false;
-        if (!window.GeminiNexusToolbarControllerInstance) return false;
+        const toolbar = window.GeminiNexusToolbarControllerInstance;
+        if (!toolbar) return false;
+        if (!toolbar.ui?.host && !document.getElementById('gemini-nexus-toolbar-host'))
+            return false;
         try {
-            // Probe the live extension runtime; orphaned scripts throw here.
-            chrome.runtime.getURL('logo.png');
+            // 扩展重载后，旧实例的运行时可能已失效。
+            chrome.runtime.getURL('');
             return true;
         } catch {
             return false;
@@ -63,6 +77,9 @@
     if (window.GeminiNexusContentReady === true) {
         const floatingToolbar = window.GeminiNexusToolbarControllerInstance;
         let selectionOverlay = window.GeminiNexusSelectionOverlayInstance;
+        // Some pages replace the document contents while preserving the content script.
+        const host = floatingToolbar?.ui?.host;
+        if (host && !host.isConnected) document.documentElement.append(host);
 
         if (!selectionOverlay && Overlay) {
             selectionOverlay = new Overlay();
@@ -76,11 +93,7 @@
         shortcuts?.setController?.(floatingToolbar);
         settingsSync?.init?.(floatingToolbar);
 
-        if (Bubble && floatingToolbar && !window.GeminiNexusFloatingBubbleInstance) {
-            const floatingBubble = new Bubble(floatingToolbar);
-            floatingBubble.init();
-            window.GeminiNexusFloatingBubbleInstance = floatingBubble;
-        }
+        ensureFloatingBubble(floatingToolbar);
         return;
     }
 
@@ -97,11 +110,7 @@
 
     settingsSync?.init?.(floatingToolbar);
 
-    if (Bubble) {
-        const floatingBubble = new Bubble(floatingToolbar);
-        floatingBubble.init();
-        window.GeminiNexusFloatingBubbleInstance = floatingBubble;
-    }
+    ensureFloatingBubble(floatingToolbar);
 
     window.GeminiNexusContentReady = true;
 })();

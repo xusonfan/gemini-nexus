@@ -1,18 +1,18 @@
 import {
-    countUserAttachmentsByType,
     getDataUrlMime,
+    getDataUrlPayload,
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
+import { DEDICATED_API_PROVIDERS } from '../../shared/config/constants.js';
 import { debugLog } from '../../shared/logging/debug.js';
-import { readErrorMessage } from './openai_response_extractors.js';
-import { readSseJson } from './sse.js';
-import { throwIfTruncated } from './shared/finish_reason.js';
+import { fetchApiStream, readApiStream } from './sse.js';
+import { assertReplyText, throwIfTruncated } from './shared/finish_reason.js';
 import {
     getMessageAttachments,
     assertCurrentAttachmentsSupported,
     textWithUnsupportedFileNotice,
 } from './shared/attachments.js';
-import { normalizeBaseUrl, getDataUrlPayload } from './shared/urls.js';
+import { normalizeBaseUrl } from './shared/urls.js';
 
 const DEFAULT_MAX_TOKENS = 8192;
 const THINKING_BUDGET_BY_LEVEL = Object.freeze({
@@ -20,12 +20,10 @@ const THINKING_BUDGET_BY_LEVEL = Object.freeze({
     medium: 2048,
     high: 4096,
 });
-const ADAPTIVE_THINKING_MODEL_PATTERNS = Object.freeze([
-    /^claude-jupiter(?:-|$)/i,
-    /^claude-mythos(?:-|$)/i,
-    /^claude-opus-4-(?:[7-9]|\d{2,})(?:-|$)/i,
-    /^claude-(?:[a-z0-9]+-)*5(?:-|\.|$)/i,
-]);
+// Match the major version immediately after the family, so Haiku 4.5 stays on manual budgets.
+const CLAUDE_5 = /^claude-[a-z]+-5(?:-|\.|$)/i;
+const ADAPTIVE_CLAUDE_4 = /^claude-(?:opus-4-(?:[6-9]|\d{2,})|sonnet-4-6)(?:-|$)/i;
+const SPECIAL_ADAPTIVE_MODELS = /^claude-(?:jupiter|mythos)(?:-|$)/i;
 
 function buildUserContent(text, attachments) {
     const normalized = normalizeUserAttachments(attachments);
@@ -77,17 +75,23 @@ function buildMessages(prompt, history, files) {
     return messages;
 }
 
-function shouldUseAdaptiveThinking(model) {
-    const modelId = String(model || '').trim();
-    return ADAPTIVE_THINKING_MODEL_PATTERNS.some((pattern) => pattern.test(modelId));
-}
-
 function getThinkingConfig(thinkingLevel, model) {
+    const modelId = String(model || '').trim();
+    const thinksByDefault = CLAUDE_5.test(modelId) || SPECIAL_ADAPTIVE_MODELS.test(modelId);
+    if (thinkingLevel === 'minimal' && thinksByDefault) {
+        // Some models require adaptive thinking. Omitting effort would request medium or high.
+        // https://platform.claude.com/docs/en/build-with-claude/thinking
+        let type = 'adaptive';
+        if (/^claude-sonnet-5-5(?:-|$)/i.test(modelId)) type = 'between_tools';
+        if (/^claude-(?:haiku-5-5|sonnet-5|opus-5)$/i.test(modelId)) type = 'disabled';
+        return { thinking: { type }, outputConfig: { effort: 'low' } };
+    }
+
     const budgetTokens = THINKING_BUDGET_BY_LEVEL[thinkingLevel];
     if (!budgetTokens) return null;
-    if (shouldUseAdaptiveThinking(model)) {
+    if (thinksByDefault || ADAPTIVE_CLAUDE_4.test(modelId)) {
         return {
-            thinking: { type: 'adaptive' },
+            thinking: { type: 'adaptive', display: 'summarized' },
             outputConfig: { effort: thinkingLevel },
         };
     }
@@ -100,6 +104,19 @@ function getThinkingConfig(thinkingLevel, model) {
 }
 
 function applyAnthropicStreamEvent(streamEvent, state, onUpdate) {
+    if (streamEvent.type === 'message' && streamEvent.role === 'assistant') {
+        state.stopReason = streamEvent.stop_reason;
+        let text = '';
+        let thoughts = '';
+        for (const part of streamEvent.content || []) {
+            if (part.type === 'text') text += part.text || '';
+            if (part.type === 'thinking') thoughts += part.thinking || '';
+        }
+        if (text.length > state.text.length) state.text = text;
+        if (thoughts.length > state.thoughts.length) state.thoughts = thoughts;
+        onUpdate(state.text, state.thoughts);
+        return;
+    }
     if (streamEvent.type === 'content_block_delta') {
         const delta = streamEvent.delta || {};
         if (delta.type === 'text_delta' && delta.text) {
@@ -117,10 +134,6 @@ function applyAnthropicStreamEvent(streamEvent, state, onUpdate) {
             onUpdate(state.text, state.thoughts);
         }
         return;
-    }
-
-    if (streamEvent.type === 'error' && streamEvent.error?.message) {
-        state.error = streamEvent.error.message;
     }
 
     if (streamEvent.type === 'message_delta' && streamEvent.delta?.stop_reason) {
@@ -169,30 +182,28 @@ export async function sendAnthropicMessage(
     const url = `${baseUrl}/messages`;
     debugLog(`[Anthropic API] Requesting ${model} at ${url}...`);
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
-            'anthropic-version': config?.anthropicVersion || '2023-06-01',
+            'anthropic-version':
+                config?.anthropicVersion ||
+                (baseUrl === DEDICATED_API_PROVIDERS.anthropic.defaultBaseUrl
+                    ? '2026-10-21'
+                    : '2023-06-01'),
         },
         body: JSON.stringify(payload),
         signal,
     });
 
-    if (!response.ok) {
-        const errorText = await readErrorMessage(response);
-        throw new Error(`API Error (${response.status}): ${errorText}`);
-    }
-
     const state = {
         text: '',
         thoughts: '',
-        error: null,
         stopReason: null,
     };
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
             applyAnthropicStreamEvent(streamEvent, state, onUpdate);
@@ -200,11 +211,8 @@ export async function sendAnthropicMessage(
         signal
     );
 
-    if (state.error) {
-        throw new Error(state.error);
-    }
-
     throwIfTruncated(state.stopReason);
+    assertReplyText(state.text);
 
     return {
         text: state.text,

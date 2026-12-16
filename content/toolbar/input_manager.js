@@ -1,32 +1,40 @@
 (function () {
     class InputManager {
         constructor() {
-            this.sourceInputElement = null;
-            this.sourceSelectionRange = null;
-            this.sourceSelectionStart = null;
-            this.sourceSelectionEnd = null;
+            this.reset();
         }
 
         capture() {
-            const activeElement = document.activeElement;
+            let activeElement = document.activeElement;
+            while (activeElement?.shadowRoot?.activeElement) {
+                activeElement = activeElement.shadowRoot.activeElement;
+            }
             if (
                 activeElement &&
                 (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA')
             ) {
                 const start = activeElement.selectionStart;
                 const end = activeElement.selectionEnd;
-                if (start !== null && end !== null && start !== end) {
-                    this.sourceInputElement = activeElement;
-                    this.sourceSelectionRange = null;
-                    this.sourceSelectionStart = start;
-                    this.sourceSelectionEnd = end;
-                    return;
-                }
+                if (
+                    !activeElement.readOnly &&
+                    !activeElement.matches(':disabled') &&
+                    start !== null &&
+                    end !== null &&
+                    start !== end
+                ) {
+                    this.source = {
+                        element: activeElement,
+                        start,
+                        end,
+                        value: activeElement.value,
+                    };
+                } else this.reset();
+                return;
             }
 
             const selection = window.getSelection();
             if (!selection.rangeCount) {
-                this._reset();
+                this.reset();
                 return;
             }
 
@@ -44,60 +52,47 @@
                 node = node.parentElement;
             }
 
-            if (editableElement) {
-                this.sourceInputElement = editableElement;
-                this.sourceSelectionRange = range.cloneRange();
-                this.sourceSelectionStart = null;
-                this.sourceSelectionEnd = null;
+            if (editableElement && !range.collapsed) {
+                this.source = {
+                    element: editableElement,
+                    range: range.cloneRange(),
+                    value: range.toString(),
+                };
             } else {
-                this._reset();
+                this.reset();
             }
         }
 
-        insert(text, replace = false) {
-            const element = this.sourceInputElement;
-            const range = this.sourceSelectionRange;
-
-            if (!element) return false;
-            if (!text) return false;
+        insert(text, replace = false, source = this.source) {
+            if (!source || !text) return false;
+            const { element, range, start, end, value } = source;
+            if (!element.isConnected) return false;
 
             try {
-                if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT') {
-                    const start =
-                        this.sourceSelectionStart !== null ? this.sourceSelectionStart : 0;
-                    const end = this.sourceSelectionEnd !== null ? this.sourceSelectionEnd : start;
-                    const value = element.value;
-
-                    element.focus();
-
-                    if (replace) {
-                        element.value = value.substring(0, start) + text + value.substring(end);
-                        element.selectionStart = element.selectionEnd = start + text.length;
-                    } else {
-                        element.value = value.substring(0, end) + text + value.substring(end);
-                        element.selectionStart = element.selectionEnd = end + text.length;
-                    }
-
-                    element.dispatchEvent(new Event('input', { bubbles: true }));
-                } else if (element.isContentEditable) {
-                    element.focus();
-
-                    if (replace && range) {
-                        const selection = window.getSelection();
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                        document.execCommand('insertText', false, text);
-                    } else {
-                        if (range) {
-                            const selection = window.getSelection();
-                            selection.removeAllRanges();
-                            const endRange = range.cloneRange();
-                            endRange.collapse(false);
-                            selection.addRange(endRange);
-                        }
-                        document.execCommand('insertText', false, text);
-                    }
-                    element.dispatchEvent(new Event('input', { bubbles: true }));
+                // Focus handlers can replace the field or modify its value.
+                element.focus();
+                if (!element.isConnected) return false;
+                if (!range) {
+                    if (element.matches(':disabled') || element.readOnly || element.value !== value)
+                        return false;
+                    const insertionPoint = replace ? start : end;
+                    element.setRangeText(text, insertionPoint, end, 'end');
+                    // insertText fires a native input event, setRangeText needs one.
+                    element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                } else {
+                    if (
+                        !element.isContentEditable ||
+                        !element.contains(range.commonAncestorContainer) ||
+                        range.collapsed ||
+                        range.toString() !== value
+                    )
+                        return false;
+                    const selection = window.getSelection();
+                    selection.removeAllRanges();
+                    const target = range.cloneRange();
+                    if (!replace) target.collapse(false);
+                    selection.addRange(target);
+                    if (document.execCommand('insertText', false, text) === false) return false;
                 }
                 return true;
             } catch (error) {
@@ -107,26 +102,11 @@
         }
 
         hasSource() {
-            return !!this.sourceInputElement;
-        }
-
-        get source() {
-            return this.sourceInputElement;
-        }
-
-        get range() {
-            return this.sourceSelectionRange;
-        }
-
-        _reset() {
-            this.sourceInputElement = null;
-            this.sourceSelectionRange = null;
-            this.sourceSelectionStart = null;
-            this.sourceSelectionEnd = null;
+            return !!this.source;
         }
 
         reset() {
-            this._reset();
+            this.source = null;
         }
     }
 

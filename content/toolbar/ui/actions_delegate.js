@@ -23,9 +23,10 @@
             });
         }
 
+        // Separate names because events.js dispatches by method name; the body is
+        // always the same consume-and-fire-onAction pair.
         cancelAsk(event) {
-            consumeEvent(event);
-            this.manager.fireCallback('onAction', 'cancel_ask');
+            this.triggerAction(event, 'cancel_ask');
         }
 
         togglePin(event) {
@@ -34,18 +35,15 @@
         }
 
         stopAsk(event) {
-            consumeEvent(event);
-            this.manager.fireCallback('onAction', 'stop_ask');
+            this.triggerAction(event, 'stop_ask');
         }
 
         retryAsk(event) {
-            consumeEvent(event);
-            this.manager.fireCallback('onAction', 'retry_ask');
+            this.triggerAction(event, 'retry_ask');
         }
 
         continueChat(event) {
-            consumeEvent(event);
-            this.manager.fireCallback('onAction', 'continue_chat');
+            this.triggerAction(event, 'continue_chat');
         }
 
         submitAsk() {
@@ -55,14 +53,25 @@
 
         async copyResult(event) {
             consumeEvent(event);
-            const text = this.renderer ? this.renderer.currentText : '';
+            const renderer = this.renderer;
+            const text = renderer?.currentText;
             if (!text) return;
 
+            const attempt = (this.copyAttempt || 0) + 1;
+            this.copyAttempt = attempt;
+            const current = () =>
+                this.copyAttempt === attempt &&
+                renderer === this.renderer &&
+                text === renderer.currentText;
             try {
                 await navigator.clipboard.writeText(text);
+                if (!current()) return;
                 this.view.toggleCopyIcon(true);
-                setTimeout(() => this.view.toggleCopyIcon(false), 2000);
+                setTimeout(() => {
+                    if (current()) this.view.toggleCopyIcon(false);
+                }, 2000);
             } catch (error) {
+                if (!current()) return;
                 console.error('Failed to copy', error);
                 this.view.showError('Copy failed.');
             }

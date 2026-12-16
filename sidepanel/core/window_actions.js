@@ -1,4 +1,5 @@
 import { downloadFile, downloadText } from './downloads.js';
+import { getRuntimeLastError } from '../../shared/logging/runtime_error.js';
 import {
     HISTORY_STORAGE_KEYS,
     SETTINGS_STORAGE_KEYS,
@@ -7,17 +8,7 @@ import {
     buildSettingsExportPayload,
 } from '../../shared/data_management/index.js';
 import {
-    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
-    normalizeCustomSelectionTools,
-} from '../../shared/settings/selection_tools.js';
-import { normalizeShortcutDefaults } from '../../shared/config/constants.js';
-import {
-    normalizeAccountIndicesSetting,
-    normalizeBlacklistSetting,
-    normalizeLanguageSetting,
-    normalizeSidebarBehaviorSetting,
-    normalizeSidePanelScopeSetting,
-    normalizeThemeSetting,
+    createSettingsStorageUpdate,
     normalizeToggleEnabled,
 } from '../../shared/settings/save_normalize.js';
 import { normalizeWebThinkingLevel } from '../../shared/models/web_thinking.js';
@@ -38,7 +29,10 @@ import {
     restoreToolbarText,
 } from './preferences.js';
 
+import { saveSettingsForm } from './bridge_storage.js';
+
 const WINDOW_MESSAGE_HANDLERS = {
+    SAVE_SETTINGS_FORM: saveSettingsForm,
     UI_READY(payload, bridge) {
         bridge.state.markUiReady();
         publishHostContext(bridge.frame, () => bridge.isRunningInTab());
@@ -61,7 +55,7 @@ const WINDOW_MESSAGE_HANDLERS = {
         }, 1000);
     },
     REQUEST_SCREEN_CAPTURE(payload, bridge) {
-        bridge.requestScreenCapture();
+        bridge.requestScreenCapture(payload?.requestId);
     },
     FORWARD_TO_BACKGROUND(payload, bridge) {
         bridge.forwardToBackground(payload);
@@ -140,22 +134,13 @@ const WINDOW_MESSAGE_HANDLERS = {
         bridge.saveSessionsSafely(payload);
     },
     SAVE_GROUPS(payload, bridge) {
-        bridge.state.save('geminiGroups', Array.isArray(payload) ? payload : []);
-    },
-    SAVE_SHORTCUTS(payload, bridge) {
-        bridge.state.save('geminiShortcuts', normalizeShortcutDefaults(payload));
+        bridge.saveGroupSafely(payload);
     },
     SAVE_MODEL(payload, bridge) {
         bridge.saveSelectedModel(payload);
     },
     SAVE_WEB_THINKING_LEVEL(payload, bridge) {
         bridge.state.save('geminiWebThinkingLevel', normalizeWebThinkingLevel(payload));
-    },
-    SAVE_THEME(payload, bridge) {
-        bridge.state.save('geminiTheme', normalizeThemeSetting(payload));
-    },
-    SAVE_LANGUAGE(payload, bridge) {
-        bridge.state.save('geminiLanguage', normalizeLanguageSetting(payload));
     },
     SAVE_OPACITY(payload, bridge) {
         const opacity = Number(payload);
@@ -171,63 +156,20 @@ const WINDOW_MESSAGE_HANDLERS = {
         bridge.state.save('gemini_bubble_enabled', normalizeToggleEnabled(payload));
     },
     SAVE_BUBBLE_CLICK_ACTION(payload, bridge) {
-        const action = typeof payload === 'string' && payload.trim() ? payload.trim() : 'summarize_page';
+        const action =
+            typeof payload === 'string' && payload.trim() ? payload.trim() : 'summarize_page';
         bridge.state.save('gemini_bubble_click_action', action);
     },
     SAVE_EXPLAIN_PAGE_CONTEXT(payload, bridge) {
         bridge.state.save('geminiExplainPageContextEnabled', normalizeToggleEnabled(payload));
     },
-    SAVE_TEXT_SELECTION(payload, bridge) {
-        bridge.state.save('geminiTextSelectionEnabled', normalizeToggleEnabled(payload));
-    },
-    SAVE_TEXT_SELECTION_BLACKLIST(payload, bridge) {
-        bridge.state.save('geminiTextSelectionBlacklist', normalizeBlacklistSetting(payload));
-    },
-    SAVE_CUSTOM_SELECTION_TOOLS(payload, bridge) {
-        bridge.state.save(
-            CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
-            normalizeCustomSelectionTools(payload)
-        );
-    },
-    SAVE_IMAGE_TOOLS(payload, bridge) {
-        bridge.state.save('geminiImageToolsEnabled', normalizeToggleEnabled(payload));
-    },
-    SAVE_IMAGE_TOOLS_BLACKLIST(payload, bridge) {
-        bridge.state.save('geminiImageToolsBlacklist', normalizeBlacklistSetting(payload));
-    },
-    SAVE_GENERATED_IMAGE_WATERMARK_REMOVAL(payload, bridge) {
-        bridge.state.save(
-            'geminiGeneratedImageWatermarkRemovalEnabled',
-            normalizeToggleEnabled(payload)
-        );
-    },
-    SAVE_SIDEBAR_BEHAVIOR(payload, bridge) {
-        bridge.state.save('geminiSidebarBehavior', normalizeSidebarBehaviorSetting(payload));
-    },
     SAVE_SIDEBAR_EXPANDED(payload, bridge) {
         bridge.saveSidebarExpanded(payload);
-    },
-    SAVE_SIDE_PANEL_SCOPE(payload, bridge) {
-        bridge.state.save('geminiSidePanelScope', normalizeSidePanelScopeSetting(payload));
     },
     SAVE_SIDE_PANEL_SESSION_BINDING(payload, bridge) {
         bridge.saveSidePanelSessionBinding(payload);
     },
-    SAVE_ACCOUNT_INDICES(payload, bridge) {
-        bridge.state.save('geminiAccountIndices', normalizeAccountIndicesSetting(payload));
-    },
-    SAVE_CONTEXT_SETTINGS(payload, bridge) {
-        bridge.saveContextSettings(payload);
-    },
-    SAVE_CONNECTION_SETTINGS(payload, bridge) {
-        bridge.saveConnectionSettings(payload);
-    },
 };
-
-function getRuntimeLastError() {
-    const message = chrome.runtime?.lastError?.message;
-    return message ? new Error(message) : null;
-}
 
 function exportStorageData(storageKeys, kind, buildPayload) {
     chrome.storage.local.get(storageKeys, (result) => {
@@ -247,6 +189,16 @@ function exportStorageData(storageKeys, kind, buildPayload) {
 }
 
 export function handleWindowMessageAction(action, payload, bridge) {
-    const handler = WINDOW_MESSAGE_HANDLERS[action];
-    if (handler) handler(payload, bridge);
+    if (Object.hasOwn(WINDOW_MESSAGE_HANDLERS, action)) {
+        WINDOW_MESSAGE_HANDLERS[action](payload, bridge);
+        return;
+    }
+    const update = createSettingsStorageUpdate(action, payload);
+    if (!update) return;
+    const entries = Object.entries(update);
+    if (entries.length > 1 && typeof bridge.state.saveMany === 'function') {
+        bridge.state.saveMany(update);
+        return;
+    }
+    for (const [key, value] of entries) bridge.state.save(key, value);
 }

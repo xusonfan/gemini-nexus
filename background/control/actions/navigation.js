@@ -5,10 +5,9 @@ function getTabLabel(tab) {
     return tab?.title || getTabUrl(tab) || 'Untitled';
 }
 
-function assertSafeNavigationUrl(url, { allowAboutBlank = false } = {}) {
+function assertSafeNavigationUrl(url) {
     const trimmed = String(url || '').trim();
     if (!trimmed) return 'URL must not be empty.';
-    if (allowAboutBlank && trimmed === 'about:blank') return null;
     try {
         const parsed = new URL(trimmed);
         if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return null;
@@ -74,9 +73,9 @@ export class NavigationActions extends BaseActionHandler {
         }
 
         let action = '';
-        const willNavigate = true;
 
         const waitResult = await this.waitHelper.execute(async () => {
+            if (this.connection.isActionCancelled?.()) throw new Error('Browser control stopped.');
             if (navigationType === 'back') {
                 await chrome.tabs.goBack(tabId);
                 action = 'Navigated back';
@@ -93,9 +92,7 @@ export class NavigationActions extends BaseActionHandler {
             }
         });
 
-        if (willNavigate) {
-            this.snapshotManager.reset?.();
-        }
+        this.snapshotManager.reset?.();
 
         if (!action) return 'Error: Invalid navigation arguments.';
 
@@ -104,12 +101,12 @@ export class NavigationActions extends BaseActionHandler {
             : action;
     }
 
-    async newPage({ url, background = false }) {
-        const targetUrl = url || 'about:blank';
-        if (url) {
-            const schemeError = assertSafeNavigationUrl(url, { allowAboutBlank: true });
-            if (schemeError) return `Error: ${schemeError}`;
-        }
+    async newPage({ url, background = false } = {}) {
+        if (this.connection.isActionCancelled?.()) return 'Error: Browser control stopped.';
+        // A blank target would strand the task: even page selection needs a controllable tab.
+        const targetUrl = typeof url === 'string' ? url.trim() : '';
+        const schemeError = assertSafeNavigationUrl(targetUrl);
+        if (schemeError) return `Error: ${schemeError}`;
         let tab;
 
         if (background) {
@@ -127,7 +124,7 @@ export class NavigationActions extends BaseActionHandler {
             const windowId = this.getControlledWindowId();
             if (windowId !== null) createOptions.windowId = windowId;
             tab = await chrome.tabs.create(createOptions);
-            await this.addTabToControlledGroup(tab.id);
+            if (!this.connection.isActionCancelled?.()) await this.addTabToControlledGroup(tab.id);
         }
 
         if (!tab?.id) {
@@ -153,7 +150,16 @@ export class NavigationActions extends BaseActionHandler {
         const targetTabId = this.connection.targetTabId || this.connection.currentTabId;
         const nextTab = tabs[index + 1] || tabs[index - 1] || null;
 
-        await chrome.tabs.remove(tab.id);
+        if (this.connection.isActionCancelled?.()) return 'Error: Browser control stopped.';
+        // onRemoved / onDetach can arrive before tabs.remove resolves. Retain
+        // the current scope until the manager applies the successor below.
+        if (tab.id === targetTabId) this.groupContext.beginClosingTab?.(tab.id);
+        try {
+            await chrome.tabs.remove(tab.id);
+        } catch (error) {
+            this.groupContext.beginClosingTab?.(null);
+            throw error;
+        }
 
         const output = `Closed page ${index}: ${getTabLabel(tab)}`;
         if (tab.id !== targetTabId) return output;

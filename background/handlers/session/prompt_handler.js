@@ -10,7 +10,7 @@ import { ToolExecutor } from './prompt/tool_executor.js';
 import {
     buildNarrationNudgePrompt,
     buildToolContinuationPrompt,
-    createNarrationIntermediateAiResult,
+    createIntermediateAiResult,
     detectPromptLanguage,
     executePendingToolResult,
     getToolResultsFiles,
@@ -19,8 +19,7 @@ import {
     persistToolOutputMessages,
     updateBrowserControlFunctionResponses,
 } from './prompt/tool_loop.js';
-import { toControlTabSummary } from '../../control/tabs.js';
-import { classifyProviderError } from '../../managers/session/error_classifier.js';
+import { providerErrorDetails } from '../../managers/session/error_classifier.js';
 import { getConnectionSettings } from '../../managers/session/settings_store.js';
 import {
     getDedicatedApiDefaultModel,
@@ -29,20 +28,8 @@ import {
 } from '../../../shared/settings/dedicated_providers.js';
 import { truncateSessionTitle } from '../../../shared/session_title.js';
 
-export { hasInlinePageSnapshot } from './prompt/tool_loop.js';
-
-// Title and follow-up generation run in parallel after the first reply.
-// They must use distinct abort keys — handleSendPrompt aborts any prior
-// in-flight request that shares the same key, which previously let follow-up
-// cancel auto title generation (manual regenerate was unaffected).
-const AUXILIARY_TITLE_ABORT_KEY = 'auxiliary:title';
-const AUXILIARY_FOLLOWUP_ABORT_KEY = 'auxiliary:follow-up';
-
 // One free retry when the model narrates a browser step without tool JSON.
 const MAX_NARRATION_NUDGES = 1;
-
-// Spaces out looped requests to avoid rate-limit bursts.
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function cancellableDelay(ms, run, handler) {
     return new Promise((resolve) => {
@@ -97,12 +84,13 @@ export class PromptHandler {
     }
 
     cancel() {
-        this.cancelActiveRun();
+        return this.cancelActiveRun();
     }
 
     createCancellationReply(request) {
         return {
             action: 'GEMINI_REPLY',
+            requestId: request.requestId,
             sessionId: request?.sessionId || null,
             text: REQUEST_CANCELLED_TEXT,
             status: 'cancelled',
@@ -119,12 +107,6 @@ export class PromptHandler {
             try {
                 this.sessionManager.cancelCurrentRequest('prompt');
             } catch {}
-            // Fallback: if manager expects no arg, try default
-            try {
-                if (this.sessionManager.abortControllers?.size === 0) {
-                    this.sessionManager.cancelCurrentRequest();
-                }
-            } catch {}
         }
         if (notify) {
             sendRuntimeMessage(this.createCancellationReply(run.request));
@@ -133,11 +115,17 @@ export class PromptHandler {
     }
 
     isRunCancelled(run) {
-        return !run || run.cancelled || this.activeRun !== run;
+        if (!run || run.cancelled || this.activeRun !== run) return true;
+        if (run.controlEpoch === undefined) return false;
+        // Before activation the manager may still be stopped from a prior run.
+        // Only a change of epoch invalidates a prompt awaiting history writes.
+        return run.controlReady
+            ? !this.controlManager.isControlEpochCurrent(run.controlEpoch)
+            : this.controlManager.getControlEpoch() !== run.controlEpoch;
     }
 
-    async getSummaryModel(fallbackModel = '') {
-        const settings = await getConnectionSettings();
+    async getSummaryModel(fallbackModel = '', provider) {
+        const settings = await getConnectionSettings({ provider });
         const configuredSummary = String(settings.summaryModel || '').trim();
         if (configuredSummary) return configuredSummary;
 
@@ -161,9 +149,9 @@ export class PromptHandler {
         return '';
     }
 
-    async generateFollowUpQuestions(sessionId, aiText, fallbackModel = '') {
+    async generateFollowUpQuestions(sessionId, aiText, fallbackModel = '', provider) {
         try {
-            const summaryModel = await this.getSummaryModel(fallbackModel);
+            const summaryModel = await this.getSummaryModel(fallbackModel, provider);
             if (!summaryModel) return;
 
             const isZh = chrome.i18n.getUILanguage().startsWith('zh');
@@ -188,11 +176,12 @@ ${aiText}`;
                 {
                     text: prompt,
                     model: summaryModel,
+                    provider,
                     systemInstruction:
                         'You are a helpful assistant that generates relevant follow-up questions.',
                 },
                 () => {},
-                AUXILIARY_FOLLOWUP_ABORT_KEY
+                `auxiliary:follow-up:${sessionId}`
             );
 
             if (result?.status !== 'success' || !result.text) return;
@@ -227,9 +216,7 @@ ${aiText}`;
             const session = sessions.find((item) => item.id === sessionId);
             if (!session) return false;
 
-            // Called after the first final AI reply is appended. Intermediate
-            // agent rows use suppressCopy and must not block title generation.
-            // Forced regeneration (sidebar menu) skips this first-turn guard.
+            // 只在首次正式回复后自动命名，忽略工具中间消息。手动重生成不受轮次限制。
             if (options.force !== true) {
                 const aiCount = (session.messages || []).filter(
                     (message) => message?.role === 'ai' && message.suppressCopy !== true
@@ -237,7 +224,7 @@ ${aiText}`;
                 if (aiCount > 1) return false;
             }
 
-            const summaryModel = await this.getSummaryModel(fallbackModel);
+            const summaryModel = await this.getSummaryModel(fallbackModel, options.provider);
             if (!summaryModel) {
                 console.info(
                     '[Gemini Nexus] AI Title generation skipped: No chat or summary model configured.'
@@ -256,23 +243,20 @@ ${aiText}`;
                 {
                     text: prompt,
                     model: summaryModel,
+                    provider: options.provider,
                     systemInstruction:
                         'You are a helpful assistant that summarizes conversation titles.',
                 },
                 () => {},
-                AUXILIARY_TITLE_ABORT_KEY
+                `auxiliary:title:${sessionId}`
             );
 
             if (result?.status !== 'success' || !result.text) return false;
 
-            const title = truncateSessionTitle(
-                result.text.trim().replace(/["'“”‘’]/g, ''),
-                40
-            );
+            const title = truncateSessionTitle(result.text.trim().replace(/["'“”‘’]/g, ''), 40);
             if (!title) return false;
 
-            await updateSessionTitle(sessionId, title);
-            return true;
+            return await updateSessionTitle(sessionId, title);
         } catch (error) {
             console.error('Error generating AI title:', error);
             return false;
@@ -322,13 +306,9 @@ ${aiText}`;
                 return false;
             }
 
-            const updated = await this.generateAiTitle(
-                sessionId,
-                userText,
-                aiText,
-                fallbackModel,
-                { force: true }
-            );
+            const updated = await this.generateAiTitle(sessionId, userText, aiText, fallbackModel, {
+                force: true,
+            });
             await sendRuntimeMessage({
                 action: 'SESSION_TITLE_RESULT',
                 sessionId,
@@ -346,13 +326,39 @@ ${aiText}`;
         }
     }
 
-    handle(request, sendResponse) {
+    handle(incoming, sendResponse, ownerTabId = incoming.sidePanelTabId, panelDocumentId) {
+        const requestId =
+            incoming.requestId ||
+            `sidepanel_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const request = { ...incoming, requestId };
+        const ownedByAnotherPanel = () =>
+            request.enableBrowserControl &&
+            this.controlManager?.isOwnedByAnotherPanel?.(ownerTabId) === true;
+        const ownershipError = 'Browser control is already active in another panel.';
+        // Reject another panel before it can supersede the current task.
+        if (ownedByAnotherPanel()) {
+            void sendRuntimeMessage({
+                action: 'GEMINI_REPLY',
+                requestId,
+                sessionId: request.sessionId || null,
+                status: 'error',
+                text: 'Error: ' + ownershipError,
+                retryable: false,
+            });
+            sendResponse({ status: 'completed' });
+            return false;
+        }
         this.cancelActiveRun({ notify: true });
 
         const run = {
             request,
+            panelDocumentId,
             cancelled: false,
-            id: `sidepanel_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+            controlEpoch: request.enableBrowserControl
+                ? this.controlManager?.getControlEpoch?.()
+                : undefined,
+            controlReady: false,
+            id: requestId,
         };
         this.activeRun = run;
         console.info('[Gemini Nexus] SEND_PROMPT received', {
@@ -364,7 +370,21 @@ ${aiText}`;
         });
 
         (async () => {
+            const isCancelled = () => this.isRunCancelled(run);
+            const onProgress = (stage) => {
+                if (isCancelled()) return;
+                // Like stream updates, follow the generating session across tab switches.
+                // Filtering by the original tab would drop watchdog heartbeats.
+                void sendRuntimeMessage({
+                    action: 'GEMINI_WEB_PROGRESS',
+                    source: 'sidepanel',
+                    requestId: run.id,
+                    sessionId: request.sessionId || null,
+                    stage,
+                });
+            };
             const onUpdate = (partialText, partialThoughts) => {
+                if (isCancelled()) return;
                 // Catch errors if receiver (UI) is closed/unavailable.
                 // Tag with source='sidepanel' + a per-run requestId so the
                 // broadcast cannot be mistaken for a toolbar quick-ask stream
@@ -388,12 +408,35 @@ ${aiText}`;
             try {
                 if (request.sessionSnapshot) {
                     const provider = await getStoredProvider();
+                    if (isCancelled()) return;
                     if (provider === 'web') {
                         throw new Error('History editing is not supported for Gemini Web Client.');
                     }
-                    const snapshotSaved = await replaceSessionSnapshot(request.sessionSnapshot);
+                    const snapshotSaved = await replaceSessionSnapshot(
+                        request.sessionSnapshot
+                    ).catch((error) => {
+                        console.warn(
+                            '[PromptHandler] Could not commit edited conversation:',
+                            error
+                        );
+                        return false;
+                    });
+                    if (isCancelled()) return;
                     if (!snapshotSaved) {
-                        throw new Error('Could not save edited session before sending prompt.');
+                        // The stored conversation may belong to a newer edit. Never
+                        // append this unsent turn's error to that conversation.
+                        void sendRuntimeMessage({
+                            action: 'GEMINI_REPLY',
+                            requestId,
+                            sessionId: request.sessionId || null,
+                            text: chrome.i18n?.getUILanguage?.()?.startsWith('zh')
+                                ? '编辑未保存，消息未发送。请重新打开对话，查看最新记录后再编辑。'
+                                : 'Your edit could not be saved. No message was sent. Reopen the conversation to review the latest messages before editing again.',
+                            status: 'error',
+                            errorKind: 'unknown',
+                            retryable: false,
+                        });
+                        return;
                     }
                     // A history edit invalidates any previously-compressed
                     // summary (it referenced message text/indices that were
@@ -406,40 +449,41 @@ ${aiText}`;
                     }
                 }
 
-                // AUTO-LOCK: If browser control enabled and no tab locked, lock to active tab
-                if (request.enableBrowserControl && this.controlManager) {
-                    const targetSidePanelTabId = request.sidePanelTabId || null;
-                    this.controlManager.setOwnerSidePanelTabId(targetSidePanelTabId);
-                    this.controlManager.setControlTaskTitle(
-                        getBrowserControlTaskTitle(request.text)
-                    );
-                    const currentLock = this.controlManager.getTargetTabId();
-                    if (!currentLock) {
-                        await this.controlManager.enableControl({
-                            createDefaultTab: request.hostIsTab === true && !targetSidePanelTabId,
+                if (isCancelled()) return;
+                if (request.enableBrowserControl) {
+                    const manager = this.controlManager;
+                    if (!manager) throw new Error('Browser control is unavailable.');
+                    if (ownedByAnotherPanel()) throw new Error(ownershipError);
+                    if (ownerTabId) manager.setOwnerSidePanelTabId(ownerTabId);
+                    manager.setControlTaskTitle(getBrowserControlTaskTitle(request.text));
+                    if (!manager.getTargetTabId()) {
+                        // enableControl starts a fresh epoch synchronously. Capture it
+                        // before yielding so stop/re-enable cannot revive this request.
+                        const enabling = manager.enableControl({
+                            createDefaultTab: request.hostIsTab === true && !request.sidePanelTabId,
+                            ...(request.hostIsTab === true &&
+                                request.sidePanelTabId && {
+                                    targetTabId: request.sidePanelTabId,
+                                }),
+                            isCancelled: () => run.cancelled || this.activeRun !== run,
                         });
-                        const lockedTabId = this.controlManager.getTargetTabId();
-                        if (lockedTabId) {
-                            try {
-                                const tab = await chrome.tabs.get(lockedTabId);
-                                // Notify UI to update the Tab Switcher icon so user knows which tab is locked
-                                chrome.runtime
-                                    .sendMessage({
-                                        action: 'TAB_LOCKED',
-                                        tabId: targetSidePanelTabId,
-                                        tab: toControlTabSummary(tab),
-                                    })
-                                    .catch(() => {});
-                            } catch {
-                                // 静默降级:locked tab 已关闭时跳过通知
-                            }
+                        run.controlEpoch = manager.getControlEpoch?.();
+                        if ((await enabling) === false) {
+                            if (isCancelled()) return;
+                            throw new Error(
+                                manager.lastControlError || 'Browser control could not be enabled.'
+                            );
                         }
                     }
+                    run.controlReady = true;
+                    if (isCancelled()) return;
                 }
 
-                // Build the user prompt and separate system instruction.
-                const buildResult = await this.builder.build(request);
-                const systemInstruction = buildResult.systemInstruction;
+                // Keep callbacks out of serialized provider requests and history.
+                const options = { controlEpoch: run.controlEpoch, isCancelled };
+                const buildResult = await this.builder.build(request, options);
+                if (isCancelled()) return;
+                let systemInstruction = buildResult.systemInstruction;
                 let currentPromptText = buildResult.userPrompt;
                 let currentHistoryText = request.text;
                 const continuationLanguage = detectPromptLanguage(request.text);
@@ -451,20 +495,15 @@ ${aiText}`;
 
                 let loopCount = 0;
                 let narrationNudges = 0;
-                // maxLoops == 0 historically meant "unlimited" (Infinity). That is
-                // dangerous: a model stuck in a tool-calling loop (repeatedly
-                // retrying a failing action, or oscillating between take_snapshot
-                // and click) would run forever, consuming API quota and holding the
-                // debugger attached. We now cap the default at a generous bound so
-                // well-behaved agentic tasks still complete, but runaway loops stop.
-                // Callers can still request a higher explicit cap via request.maxLoops.
-                const DEFAULT_MAX_LOOPS = 30;
-                const reqLoops = request.maxLoops !== undefined ? request.maxLoops : 0;
-                const MAX_LOOPS = reqLoops === 0 ? DEFAULT_MAX_LOOPS : reqLoops;
+                // A model stuck in a tool-calling loop (repeatedly retrying a failing
+                // action, or oscillating between take_snapshot and click) would run
+                // forever, consuming API quota and holding the debugger attached.
+                // maxLoops == 0 historically meant "unlimited"; 30 is generous enough for
+                // well-behaved agentic tasks while still stopping runaways.
+                const MAX_LOOPS = 30;
 
                 let keepLooping = true;
 
-                // --- AUTOMATED FEEDBACK LOOP ---
                 while (keepLooping && loopCount < MAX_LOOPS) {
                     if (this.isRunCancelled(run)) break;
 
@@ -479,7 +518,8 @@ ${aiText}`;
                             files: currentFiles,
                         },
                         onUpdate,
-                        'prompt'
+                        'prompt',
+                        onProgress
                     );
 
                     if (this.isRunCancelled(run)) break;
@@ -487,7 +527,7 @@ ${aiText}`;
                     if (!result || result.status !== 'success') {
                         // If error, notify UI and break loop
                         if (result) {
-                            chrome.runtime.sendMessage(result).catch(() => {});
+                            void sendRuntimeMessage({ ...result, requestId });
                             // Persist error rows so reload/history export matches what
                             // the user saw (UI already saved the optimistic user message).
                             await this.persistTerminalError(request, result);
@@ -500,13 +540,14 @@ ${aiText}`;
                         request,
                         loopCount,
                         toolExecutor: this.toolExecutor,
-                        onUpdate,
+                        options,
                     });
 
                     if (this.isRunCancelled(run)) break;
 
                     if (toolResult) {
-                        if (this.isRunCancelled(run)) break;
+                        systemInstruction =
+                            buildResult.continuationSystemInstruction ?? systemInstruction;
                         // Feed tool output back to the model and continue the loop.
                         loopCount++;
                         const allToolFiles = getToolResultsFiles(
@@ -523,7 +564,9 @@ ${aiText}`;
                                 officialFunctionResponseBatchId: mutableBatchId,
                             },
                             controlManager: this.controlManager,
+                            options,
                         });
+                        if (isCancelled()) break;
 
                         const isOfficialFunctionResponse =
                             Array.isArray(toolResult.officialResponseParts) &&
@@ -553,13 +596,14 @@ ${aiText}`;
                             loopCount,
                             pendingNativeCalls,
                             sendRuntimeMessage,
+                            isCancelled,
                         });
+                        if (isCancelled()) break;
                         if (persistedHistoryText !== null) {
                             currentHistoryText = persistedHistoryText;
                         }
 
                         if (isOfficialFunctionResponse) {
-                            currentFiles = [];
                             mutableOfficialParts = nextToolResult.officialResponseParts;
                             mutableBatchId = nextToolResult.officialResponseBatchId;
                         } else {
@@ -567,7 +611,6 @@ ${aiText}`;
                             mutableBatchId = null;
                         }
 
-                        // === RATE LIMIT MITIGATION ===
                         // Wait 2-4 seconds before sending the next request.
                         // This prevents "No valid response" errors caused by rapid-fire requests.
                         await cancellableDelay(2000 + Math.random() * 2000, run, this);
@@ -583,13 +626,15 @@ ${aiText}`;
                         narrationNudges++;
                         loopCount++;
 
-                        const intermediate = createNarrationIntermediateAiResult(result);
+                        const intermediate = createIntermediateAiResult(result);
                         if (request.sessionId) {
                             await appendAiMessageIfDisplayable(request.sessionId, intermediate);
                         }
+                        if (isCancelled()) break;
                         chrome.runtime
                             .sendMessage({
                                 action: 'AGENT_INTERMEDIATE_MESSAGE',
+                                requestId,
                                 sessionId: request.sessionId || null,
                                 text: intermediate.text || '',
                                 thoughts: intermediate.thoughts || null,
@@ -614,22 +659,25 @@ ${aiText}`;
                             await appendAiMessage(request.sessionId, result);
                         }
 
-                        chrome.runtime.sendMessage(result).catch(() => {});
+                        if (isCancelled()) break;
+                        void sendRuntimeMessage({ ...result, requestId });
 
-                        if (result?.status === 'success' && request.sessionId) {
+                        if (request.sessionId) {
                             this.generateAiTitle(
                                 request.sessionId,
-                                currentHistoryText,
+                                request.text,
                                 result.text,
-                                request.model
-                            ).catch((error) =>
-                                console.error('AI Title generation failed:', error)
-                            );
+                                request.model,
+                                { provider: request.provider }
+                            ).catch((error) => console.error('AI Title generation failed:', error));
                             this.generateFollowUpQuestions(
                                 request.sessionId,
                                 result.text,
-                                request.model
-                            ).catch((error) => console.error('Follow-up generation failed:', error));
+                                request.model,
+                                request.provider
+                            ).catch((error) =>
+                                console.error('Follow-up generation failed:', error)
+                            );
                         }
 
                         keepLooping = false;
@@ -639,7 +687,7 @@ ${aiText}`;
                 // If the loop exhausted the step cap without the model emitting a
                 // final (tool-free) answer, surface a clear error instead of
                 // silently finalizing with whatever the last intermediate state was.
-                if (keepLooping && loopCount >= MAX_LOOPS) {
+                if (!isCancelled() && keepLooping && loopCount >= MAX_LOOPS) {
                     throw new Error(
                         'Browser-control tool loop reached the maximum number of steps (' +
                             MAX_LOOPS +
@@ -649,20 +697,23 @@ ${aiText}`;
             } catch (error) {
                 console.error('Prompt loop error:', error);
                 if (!this.isRunCancelled(run)) {
-                    const { kind: errorKind, retryable } = classifyProviderError(error);
                     const errorResult = {
                         action: 'GEMINI_REPLY',
+                        requestId,
                         sessionId: request.sessionId || null,
                         text: 'Error: ' + error.message,
                         status: 'error',
-                        errorKind,
-                        retryable,
+                        ...providerErrorDetails(error),
                     };
                     chrome.runtime.sendMessage(errorResult).catch(() => {});
                     await this.persistTerminalError(request, errorResult);
                 }
             } finally {
                 if (this.activeRun === run) {
+                    // Explicit cancellation and supersession already notify the UI.
+                    if (!run.cancelled && isCancelled()) {
+                        void sendRuntimeMessage(this.createCancellationReply(request));
+                    }
                     this.activeRun = null;
                 }
                 sendResponse({ status: 'completed' });
@@ -687,6 +738,7 @@ ${aiText}`;
                 sources: null,
                 images: null,
                 suppressCopy: true,
+                ...(result.webSent === true && { webSent: true, retryable: false }),
                 context: result.context || null,
             });
         } catch (error) {

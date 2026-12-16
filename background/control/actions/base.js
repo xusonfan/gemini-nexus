@@ -1,6 +1,7 @@
 import { ActionWaiter } from '../action_waiter.js';
 import { cursorController } from '../cursor_controller.js';
 import { SnapshotManager } from '../snapshot/index.js';
+import { formatInlinePageSnapshot } from '../snapshot/marker.js';
 
 const FOCUS_STEAL_CACHE_MS = 5000;
 const FOCUS_STEAL_STORAGE_KEY = 'BACKGROUND_INTERACTION_ENABLED';
@@ -12,7 +13,7 @@ function isTransientLayoutError(error) {
     return message.includes('layout object') || message.includes('Node is detached');
 }
 
-function delay(delayMs) {
+export function delay(delayMs) {
     return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
@@ -25,7 +26,16 @@ export class BaseActionHandler {
         this._focusStealCacheAt = 0;
     }
 
-    cmd(method, params) {
+    async cmd(method, params) {
+        // A stop can arrive between resolving a target and dispatching input.
+        // Allow only cleanup of buttons or modifiers already held on that tab.
+        if (this.connection.isActionCancelled?.()) {
+            const release =
+                (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') ||
+                (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') ||
+                method === 'Overlay.hideHighlight';
+            if (!release) throw new Error('Browser action cancelled.');
+        }
         return this.connection.sendCommand(method, params);
     }
 
@@ -36,11 +46,14 @@ export class BaseActionHandler {
      * recovery snapshot attached so the agent can continue without an extra
      * take_snapshot turn.
      */
-    async getObjectIdFromUid(uid, { allowRefresh = true } = {}) {
+    async getObjectIdFromUid(uid) {
         try {
             return await this._resolveObjectIdFromUid(uid);
         } catch (error) {
-            if (!allowRefresh || !SnapshotManager.isUidResolutionError(error)) {
+            if (
+                this.connection.isActionCancelled?.() ||
+                !SnapshotManager.isUidResolutionError(error)
+            ) {
                 throw error;
             }
 
@@ -58,7 +71,7 @@ export class BaseActionHandler {
                     typeof recoverySnapshot === 'string' &&
                     recoverySnapshot &&
                     !recoverySnapshot.startsWith('Error')
-                        ? `\n\n## Latest page snapshot\n${recoverySnapshot}`
+                        ? formatInlinePageSnapshot(recoverySnapshot)
                         : '';
                 throw new Error(`${retryError.message}${snapText}`);
             }
@@ -112,8 +125,10 @@ export class BaseActionHandler {
             });
 
             // Auto-hide after 1.5 seconds
+            const tabId = this.connection.currentTabId;
             setTimeout(() => {
-                this.cmd('Overlay.hideHighlight').catch(() => {});
+                if (this.connection.currentTabId === tabId)
+                    this.cmd('Overlay.hideHighlight').catch(() => {});
             }, 1500);
         } catch {
             // Ignore highlight errors
@@ -205,7 +220,5 @@ export class BaseActionHandler {
                 throw error;
             }
         }
-
-        throw new Error('Unable to resolve element center');
     }
 }

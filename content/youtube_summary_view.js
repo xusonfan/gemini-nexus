@@ -18,11 +18,12 @@
         title: 'gemini-nexus-youtube-summary-title',
     });
     const PANEL_ACTIONS = Object.freeze({
+        close: 'close',
         continueChat: 'continue-chat',
         regenerate: 'regenerate',
     });
     const PANEL_ACTION_DATA_KEY = 'action';
-    const LOGO_PATH = 'logo.png';
+    const LOGO_PATH = 'assets/icons/nexus.svg';
     const ACTION_CONTAINER_SELECTORS = Object.freeze([
         'ytd-watch-metadata #top-level-buttons-computed',
         '#above-the-fold #top-level-buttons-computed',
@@ -95,12 +96,18 @@
                 transition: background-color 120ms ease, opacity 120ms ease;
             }
 
+            html[dark] #${BUTTON_ID} .${CLASS_NAMES.logo},
+            [dark] #${BUTTON_ID} .${CLASS_NAMES.logo} {
+                color-scheme: dark;
+            }
+
             #${BUTTON_ID} .${CLASS_NAMES.logo} {
+                color-scheme: light;
                 width: 18px;
                 height: 18px;
                 flex: 0 0 auto;
                 object-fit: contain;
-                border-radius: 50%;
+                border-radius: 0;
             }
 
             #${BUTTON_ID} .${CLASS_NAMES.label} {
@@ -114,11 +121,6 @@
             #${BUTTON_ID}:disabled {
                 cursor: default;
                 opacity: 0.72;
-            }
-
-            #${BUTTON_ID}.${CLASS_NAMES.error} {
-                background: rgba(242, 139, 130, 0.22);
-                color: var(--gemini-nexus-youtube-summary-text);
             }
 
             #${BUTTON_ID}.${CLASS_NAMES.floating} {
@@ -400,7 +402,7 @@
             labelElement.className = CLASS_NAMES.label;
             button.appendChild(labelElement);
         }
-        labelElement.textContent = label;
+        if (labelElement.textContent !== label) labelElement.textContent = label;
     }
 
     function createPanelActionButton(className, action, label) {
@@ -431,9 +433,7 @@
         closeButton.innerHTML = CLOSE_ICON;
         closeButton.title = strings.close;
         closeButton.setAttribute('aria-label', strings.close);
-        closeButton.addEventListener('click', () => {
-            panel.hidden = true;
-        });
+        closeButton.dataset[PANEL_ACTION_DATA_KEY] = PANEL_ACTIONS.close;
 
         const actions = document.createElement('div');
         actions.className = CLASS_NAMES.actions;

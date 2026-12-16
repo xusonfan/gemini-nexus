@@ -93,6 +93,7 @@ export class MessageStreamState {
 export function createStreamingBubble(handler, state = {}) {
     const bubble = appendMessage(handler.ui.historyDiv, '', 'ai', null, '', null, {
         isStreaming: true,
+        autoScroll: false,
         thoughtsStartedAt: state.thoughtsStartedAt,
         thoughtsElapsedSeconds: state.thoughtsElapsedSeconds,
     });
@@ -138,6 +139,7 @@ export function finalizeActiveStream(handler, state = {}) {
         }
         handler.streamingBubble = null;
         handler.streamingBubbleSessionId = null;
+        handler.ui.clearStreamingAnchor?.();
         return;
     }
     if (typeof handler.streamingBubble.finalize === 'function') {

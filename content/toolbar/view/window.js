@@ -41,7 +41,7 @@
     }
 
     function appendErrorText(target, text) {
-        const raw = String(text || '');
+        const raw = String(text || '').replace(/^Error:\s*/i, '');
         if (!/<a\b/i.test(raw)) {
             target.textContent = raw;
             return;
@@ -94,6 +94,17 @@
         const label = document.createElement('span');
         label.textContent = titleText;
         title.append(createErrorIcon(), label);
+        try {
+            const version = globalThis.chrome?.runtime?.getManifest?.().version;
+            if (version) {
+                const build = document.createElement('span');
+                build.className = 'gemini-error-version';
+                build.textContent = `v${version}`;
+                title.appendChild(build);
+            }
+        } catch {
+            // A previous extension context can be invalidated during a reload.
+        }
 
         const body = document.createElement('div');
         body.className = 'gemini-error-text';
@@ -123,6 +134,8 @@
             this.hideInput = false;
             this.autoFocus = true;
             this.pinned = false;
+            this.openSequence = 0;
+            this.isOpening = false;
             this.imagePreview = new window.GeminiImagePreviewController({
                 resultText: this.elements.resultText,
                 askWindow: this.elements.askWindow,
@@ -147,13 +160,16 @@
         }
 
         async show(rect, contextText, title, resetDrag = null, mousePoint = null, options = {}) {
-            if (!this.elements.askWindow) return;
-
-            const opts = options && typeof options === 'object' ? options : {};
-            this.hideInput = opts.hideInput === true;
-            this.autoFocus = opts.autoFocus !== false && !this.hideInput;
-
+            if (!this.elements.askWindow) return false;
+            const sequence = ++this.openSequence;
+            this.isOpening = true;
+            this.imagePreview.close();
             const savedSize = await getSavedWindowSize();
+            if (sequence !== this.openSequence) return false;
+            this.isOpening = false;
+            this.hideInput = options?.hideInput === true;
+            this.autoFocus = options?.autoFocus !== false && !this.hideInput;
+            this.setCollapsed(false);
             if (savedSize) {
                 let { w, h } = savedSize;
                 const maxW = window.innerWidth * 0.95;
@@ -185,13 +201,17 @@
             this.setInputVisible(!this.hideInput);
             this.setFooterState({ stop: false, actions: false });
             this.hasResult = false;
-            this.setCollapsed(false);
+            this.loadingMessage = null;
 
             this.elements.askWindow.classList.toggle('result-only', this.hideInput);
             this.elements.askWindow.classList.add('visible');
             this.setPinned(false);
             if (this.autoFocus && this.elements.askInput) {
-                setTimeout(() => this.elements.askInput.focus(), 50);
+                setTimeout(() => {
+                    if (sequence === this.openSequence && !this.collapsed) {
+                        this.elements.askInput.focus();
+                    }
+                }, 50);
             }
         }
 
@@ -217,8 +237,7 @@
             this.syncFooterVisibility();
         }
 
-        // The footer hosts the follow-up input, so it stays visible whenever the input
-        // or any footer control is shown.
+        // 追问输入框和操作按钮共用底栏，任一可见时都要保留底栏。
         syncFooterVisibility() {
             const footer = this.elements.windowFooter;
             if (!footer) return;
@@ -231,6 +250,10 @@
         }
 
         hide() {
+            this.openSequence++;
+            this.isOpening = false;
+            this.translationTargets.closeDropdown();
+            this.imagePreview.close();
             if (this.elements.askWindow) {
                 this.elements.askWindow.classList.remove('visible');
                 this.elements.askWindow.classList.remove('result-only');
@@ -269,44 +292,60 @@
             return this.pinned;
         }
 
-        showLoading(msg) {
+        setResultActionsEnabled(enabled) {
+            // Grammar mode controls visibility independently of whether a reply exists.
+            const { insert, replace, copy } = this.elements.buttons;
+            for (const button of [insert, replace, copy]) {
+                if (button) button.disabled = !enabled;
+            }
+        }
+
+        showLoading(loadingMessage) {
             if (!this.elements.askWindow) return;
 
-            if (msg) {
-                this.elements.resultText.innerHTML = '';
-                const loading = document.createElement('div');
-                loading.className = 'gemini-loading-message';
-                loading.textContent = msg;
-                this.elements.resultText.appendChild(loading);
-            } else {
-                this.elements.resultText.innerHTML = '';
-            }
+            this.setResultActionsEnabled(false);
+            const loading = document.createElement('div');
+            loading.className = 'gemini-loading-message';
+            loading.setAttribute('role', 'status');
+            loading.textContent = loadingMessage || '';
+            this.elements.resultText.replaceChildren(loading);
+            this.loadingMessage = loading;
 
-            this.setFooterState({ stop: true, actions: false });
-            // Waiting for the first token: collapse to the header strip so the page stays readable.
-            // Follow-up questions keep the window expanded because a previous answer is on screen.
+            // 首次等待时只保留标题栏，追问时保持窗口展开。
             if (!this.hasResult) this.setCollapsed(true);
+            this.updateStreamingState(true);
+        }
+
+        showWebProgress(message) {
+            // Only update our original placeholder, never a partially rendered answer.
+            const loading = this.loadingMessage;
+            if (
+                loading?.parentNode === this.elements.resultText &&
+                loading.textContent !== message
+            ) {
+                loading.textContent = message;
+            }
         }
 
         showResult(htmlContent, title, isStreaming = false) {
             if (!this.elements.askWindow) return;
 
             if (title) this.elements.windowTitle.textContent = title;
+            // 空的流式更新不应移除进度提示，也不应触发展开。
+            if (isStreaming && !htmlContent) return;
 
             this.elements.resultText.innerHTML = htmlContent;
+            this.setResultActionsEnabled(Boolean(htmlContent));
 
-            if (htmlContent || !isStreaming) {
-                this.hasResult = true;
-                this.setCollapsed(false);
-            }
-
+            this.hasResult = true;
+            this.setCollapsed(false);
             this.updateStreamingState(isStreaming);
 
             if (!isStreaming && !htmlContent) {
                 this.setFooterState({ stop: false, actions: false });
             }
 
-            // Floating windows never auto-scroll during streaming; reset to top when finished.
+            // 流式输出时不移动阅读位置，完成后回到顶部。
             if (this.elements.resultArea && !isStreaming) {
                 this.elements.resultArea.scrollTop = 0;
             }
@@ -315,12 +354,12 @@
         updateStreamingState(isStreaming) {
             if (!this.elements.askWindow) return;
 
-            if (isStreaming) {
-                this.setFooterState({ stop: true, actions: false });
-            } else {
+            this.setFooterState({ stop: isStreaming, actions: !isStreaming });
+            if (!isStreaming) {
                 this.setCollapsed(false);
-                this.setFooterState({ stop: false, actions: true });
-                if (this.elements.buttons.copy) this.elements.buttons.copy.innerHTML = ICONS.COPY;
+                this.loadingMessage?.remove();
+                this.loadingMessage = null;
+                this.toggleCopyIcon(false);
             }
         }
 
@@ -330,10 +369,10 @@
             const { card, body } = createErrorShell(window.GeminiToolbarStrings?.error || 'Error');
             this.elements.resultText.replaceChildren(card);
             appendErrorText(body, text);
+            this.setResultActionsEnabled(false);
 
             this.hasResult = true;
-            this.setCollapsed(false);
-            this.setFooterState({ stop: false, actions: true });
+            this.updateStreamingState(false);
         }
 
         toggleCopyIcon(success) {

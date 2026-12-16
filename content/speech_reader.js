@@ -68,36 +68,39 @@
         return navigator.language || 'zh-CN';
     }
 
-    function pickMandarinVoice(speechSynthesis, preferredLang) {
+    function pickVoice(speechSynthesis, preferredLang) {
         try {
             const voices = speechSynthesis?.getVoices?.() || [];
             if (!voices.length) return null;
-            const isCantoneseVoice = (v) =>
-                /粤语|cantonese|yue|sin-ji|hong kong|hk|mo/i.test(`${v.name} ${v.lang}`);
-            const isMandarinVoice = (v) =>
+            if (preferredLang !== 'zh-CN') {
+                return voices.find((voice) => voice.lang === preferredLang) || null;
+            }
+            const isCantoneseVoice = (voiceOption) =>
+                /粤语|cantonese|yue|sin-ji|hong kong|hk|mo/i.test(
+                    `${voiceOption.name} ${voiceOption.lang}`
+                );
+            const isMandarinVoice = (voiceOption) =>
                 /普通话|mandarin|cmn-hans|zh-cn|ting-ting|google.*普通话/i.test(
-                    `${v.name} ${v.lang}`
+                    `${voiceOption.name} ${voiceOption.lang}`
                 );
             // 1. 精确 zh-CN 且非粤语
-            let voice = voices.find((v) => v.lang === 'zh-CN' && !isCantoneseVoice(v));
+            let voice = voices.find(
+                (voiceOption) => voiceOption.lang === 'zh-CN' && !isCantoneseVoice(voiceOption)
+            );
             if (voice) return voice;
             // 2. 任何普通话特征的 voice
-            voice = voices.find((v) => isMandarinVoice(v) && !isCantoneseVoice(v));
+            voice = voices.find(
+                (voiceOption) => isMandarinVoice(voiceOption) && !isCantoneseVoice(voiceOption)
+            );
             if (voice) return voice;
             // 3. 任意 zh 但排除粤语
             voice = voices.find(
-                (v) =>
-                    String(v.lang || '')
+                (voiceOption) =>
+                    String(voiceOption.lang || '')
                         .toLowerCase()
-                        .startsWith('zh') && !isCantoneseVoice(v)
+                        .startsWith('zh') && !isCantoneseVoice(voiceOption)
             );
-            if (voice) return voice;
-            // 4. preferredLang 匹配
-            if (preferredLang) {
-                voice = voices.find((v) => v.lang === preferredLang);
-                if (voice) return voice;
-            }
-            return null;
+            return voice || null;
         } catch {
             return null;
         }
@@ -114,6 +117,7 @@
             this.AudioCtor = AudioCtor;
             this.queue = [];
             this.isReading = false;
+            this.utterance = null;
             this.audio = null;
             this.objectUrl = null;
             this.readToken = 0;
@@ -134,6 +138,8 @@
             this.queue = [];
             this.isReading = false;
             if (this.audio) {
+                this.audio.onended = null;
+                this.audio.onerror = null;
                 this.audio.pause();
                 this.audio.removeAttribute?.('src');
                 this.audio = null;
@@ -142,7 +148,10 @@
                 URL.revokeObjectURL(this.objectUrl);
                 this.objectUrl = null;
             }
-            this.speechSynthesis?.cancel?.();
+            if (this.utterance) {
+                this.utterance = null;
+                this.speechSynthesis.cancel?.();
+            }
         }
 
         readSelection(text) {
@@ -150,10 +159,17 @@
         }
 
         readPage() {
-            return this.readText(getPageText(), getStrings().readPage || 'Read page');
+            return this.readText(
+                this.isReading ? '' : getPageText(),
+                getStrings().readPage || 'Read page'
+            );
         }
 
         async readText(text, title = '') {
+            if (this.isReading) {
+                this.stop();
+                return { status: 'stopped', title };
+            }
             if (!this.supported) {
                 throw new Error(
                     getStrings().speechUnsupported ||
@@ -166,15 +182,13 @@
                 throw new Error(getStrings().speechNoText || 'No readable text found.');
             }
 
-            if (this.isReading || this.speechSynthesis?.speaking) {
-                this.stop();
-                return { status: 'stopped', title };
-            }
-
             if (this.runtime?.sendMessage && this.AudioCtor) {
+                const token = ++this.readToken;
                 try {
-                    return await this._readWithGeminiTts(normalizedText, title);
+                    return await this._readWithGeminiTts(normalizedText, title, token);
                 } catch (error) {
+                    if (token !== this.readToken) return { status: 'stopped', title };
+                    this.stop();
                     // 关键修复：Gemini TTS 失败时自动回退到系统语音，而不是直接报错
                     // 常见失败：未登录 gemini.google.com / 第三方 Cookie 被拦 / 自动播放被拦 / 网络错误
                     console.warn(
@@ -188,8 +202,8 @@
                         throw error;
                     }
                     // 避免对“无文本”等业务错误做无意义回退
-                    const msg = String(error?.message || '');
-                    if (msg.includes('No readable text')) throw error;
+                    const errorMessage = String(error?.message || '');
+                    if (errorMessage.includes('No readable text')) throw error;
                     return this._readWithSystemTts(normalizedText, title);
                 }
             }
@@ -202,15 +216,6 @@
             this.queue = chunks;
             const chunkCount = chunks.length;
             this.isReading = true;
-            try {
-                this.speechSynthesis.cancel();
-            } catch {}
-            // Chrome 需等待 voices 就绪，否则 speak 静默失败
-            const voices = this.speechSynthesis.getVoices?.() || [];
-            if (!voices.length && typeof this.speechSynthesis.addEventListener === 'function') {
-                // 触发一次 voices 加载，不阻塞当前朗读
-                this.speechSynthesis.addEventListener('voiceschanged', () => {}, { once: true });
-            }
             this._speakNext();
             return { status: 'started', title, chunks: chunkCount, provider: 'system' };
         }
@@ -228,10 +233,17 @@
             const targetLang = resolveTtsLocale(text);
             utterance.lang = targetLang;
             utterance.rate = 1;
-            const mandarinVoice = pickMandarinVoice(this.speechSynthesis, targetLang);
-            if (mandarinVoice) utterance.voice = mandarinVoice;
-            utterance.onend = () => this._speakNext();
+            const voice = pickVoice(this.speechSynthesis, targetLang);
+            if (voice) utterance.voice = voice;
+            this.utterance = utterance;
+            utterance.onend = () => {
+                if (this.utterance !== utterance) return;
+                this.utterance = null;
+                this._speakNext();
+            };
             utterance.onerror = (event) => {
+                if (this.utterance !== utterance) return;
+                this.utterance = null;
                 console.warn('[GeminiSpeechReader] system TTS error:', event?.error || event);
                 this.queue = [];
                 this.isReading = false;
@@ -239,14 +251,11 @@
             try {
                 this.speechSynthesis.speak(utterance);
             } catch (error) {
-                console.warn('[GeminiSpeechReader] speak() threw:', error);
-                this.queue = [];
-                this.isReading = false;
+                utterance.onerror(error);
             }
         }
 
-        async _readWithGeminiTts(text, title) {
-            const token = (this.readToken += 1);
+        async _readWithGeminiTts(text, title, token) {
             this.isReading = true;
             // 预创建 Audio 元素以尽量保留用户手势（Chrome 自动播放策略：异步 fetch 后 play 会丢失手势）
             let precreatedAudio = null;
@@ -255,27 +264,20 @@
                 precreatedAudio.preload = 'auto';
                 // 静默解锁：部分浏览器需要先 resume
                 precreatedAudio.muted = true;
-                const p = precreatedAudio.play?.();
-                if (p?.catch) p.catch(() => {});
+                const playAttempt = precreatedAudio.play?.();
+                if (playAttempt?.catch) playAttempt.catch(() => {});
                 precreatedAudio.pause?.();
                 precreatedAudio.muted = false;
             } catch {}
-            let response;
-            try {
-                response = await this.runtime.sendMessage({
-                    action: 'GEMINI_TTS',
-                    text,
-                    locale: resolveTtsLocale(text),
-                    sourcePath: '/app',
-                });
-            } catch (error) {
-                this.isReading = false;
-                throw error;
-            }
+            const response = await this.runtime.sendMessage({
+                action: 'GEMINI_TTS',
+                text,
+                locale: resolveTtsLocale(text),
+                sourcePath: '/app',
+            });
 
             if (token !== this.readToken) return { status: 'stopped', title };
             if (!response || response.status !== 'success' || !response.audioBase64) {
-                this.isReading = false;
                 const raw =
                     response?.error || getStrings().speechUnsupported || 'Gemini TTS failed.';
                 // 给出可操作的中文提示
@@ -299,44 +301,49 @@
             } catch {
                 this.audio = new this.AudioCtor(this.objectUrl);
             }
-            this.audio.onended = () => this.stop();
-            this.audio.onerror = () => {
-                console.warn('[GeminiSpeechReader] audio element error');
-                this.stop();
-            };
             try {
                 await this.audio.play();
             } catch (error) {
-                const msg = String(error?.message || error);
+                const errorMessage = String(error?.message || error);
                 // 自动播放被拦是最高频的“总是错误”根因
-                if (msg.includes('NotAllowedError') || error?.name === 'NotAllowedError') {
-                    this.stop();
-                    const e = new Error(
-                        '浏览器拦截了自动播放，请再次点击朗读（已自动回退到系统语音可尝试）。'
+                if (errorMessage.includes('NotAllowedError') || error?.name === 'NotAllowedError') {
+                    const autoplayError = new Error(
+                        getStrings().speechAutoplayBlocked || 'The browser blocked autoplay.'
                     );
-                    e.cause = error;
-                    throw e;
+                    autoplayError.cause = error;
+                    throw autoplayError;
                 }
-                this.stop();
                 throw error;
             }
+            if (token !== this.readToken) return { status: 'stopped', title };
+            this.audio.onended = () => {
+                if (token === this.readToken) this.stop();
+            };
+            this.audio.onerror = () => {
+                if (token !== this.readToken) return;
+                console.warn('[GeminiSpeechReader] audio element error');
+                this.stop();
+            };
             return { status: 'started', title, chunks: 1, provider: 'gemini' };
         }
 
+        // Detection below matches provider error text; the returned copy is the
+        // user-facing hint and must come from the toolbar dictionary.
         _humanizeTtsError(raw) {
             const s = String(raw || '');
+            const strings = getStrings();
             if (
                 s.includes('未登录') ||
                 s.includes('Session expired') ||
                 s.includes('Missing Gemini Web auth token')
             ) {
-                return 'Gemini TTS 需要先登录 https://gemini.google.com 并刷新页面（扩展依赖网页登录态）。已自动回退到系统语音。';
+                return strings.speechTtsLoginRequired || s;
             }
             if (s.includes('429') || s.includes('RESOURCE_EXHAUSTED')) {
-                return 'Gemini TTS 触发限流（429），已自动回退到系统语音，稍后重试。';
+                return strings.speechTtsRateLimited || s;
             }
             if (s.includes('400') || s.includes('401') || s.includes('403')) {
-                return `Gemini TTS 鉴权失败（${s}），请到 gemini.google.com 重新登录后重试。已自动回退到系统语音。`;
+                return strings.speechTtsAuthFailed?.(s) || s;
             }
             return s;
         }

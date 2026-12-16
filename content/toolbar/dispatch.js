@@ -1,7 +1,21 @@
 (function () {
+    const IMAGE_ACTION_MODES = new Map([
+        ['image_analyze', 'analyze'],
+        ['image_describe', 'analyze'],
+        ['image_extract', 'ocr'],
+        ['image_translate', 'translate'],
+        ['image_upscale', 'upscale'],
+        ['image_remove_bg', 'remove_bg'],
+        ['image_remove_watermark', 'remove_watermark'],
+        ['image_expand', 'expand'],
+        ['image_remove_text', 'remove_text'],
+        ['image_chat', 'chat'],
+    ]);
+
     class ToolbarDispatcher {
         constructor(controller) {
             this.controller = controller;
+            this.actionSequence = 0;
         }
 
         get ui() {
@@ -17,275 +31,194 @@
             return this.controller.imageDetector;
         }
 
+        /**
+         * Image actions all start from the hovered image: resolve the URL to send
+         * and the rect the ask-window anchors to, then dismiss the hover button and
+         * drop the session link so the next run starts a fresh conversation.
+         * Returns null when no image is under the cursor.
+         */
+        async _beginImageAction(sequence) {
+            const currentImage = this.imageDetector.getCurrentImage();
+            if (!currentImage) return null;
+
+            const provider = this.ui.getProvider?.();
+            const imageUrl = await this._resolveImageUrl(currentImage);
+            if (sequence !== this.actionSequence || provider !== this.ui.getProvider?.())
+                return null;
+            const imageRect = currentImage.getBoundingClientRect();
+
+            this.ui.hideImageButton();
+            this.controller.lastSessionId = null;
+
+            return { imageUrl, imageRect };
+        }
+
+        cancelPendingImageAction() {
+            this.actionSequence++;
+        }
+
         async dispatch(actionType, actionPayload) {
+            const sequence = ++this.actionSequence;
             const currentModel = this.ui.getSelectedModel();
 
-            try {
-                switch (actionType) {
-                    case 'copy_selection':
-                        if (this.controller.currentSelection) {
-                            navigator.clipboard
-                                .writeText(this.controller.currentSelection)
-                                .then(() => this.ui.showCopySelectionFeedback(true))
-                                .catch((clipboardError) => {
-                                    console.error('Failed to copy text:', clipboardError);
-                                    this.ui.showCopySelectionFeedback(false);
-                                });
-                        }
-                        break;
-
-                    case 'image_analyze':
-                    case 'image_describe':
-                        {
-                            const currentImage = this.imageDetector.getCurrentImage();
-                            if (!currentImage) return;
-
-                            const imageUrl = await this._resolveImageUrl(currentImage);
-                            const imageRect = currentImage.getBoundingClientRect();
-
-                            this.ui.hideImageButton();
-                            this.controller.lastSessionId = null;
-                            this.actions.handleImagePrompt(
-                                imageUrl,
-                                imageRect,
-                                'analyze',
-                                currentModel
-                            );
-                        }
-                        break;
-
-                    case 'image_chat':
-                        {
-                            const currentImage = this.imageDetector.getCurrentImage();
-                            if (!currentImage) return;
-
-                            const imageUrl = await this._resolveImageUrl(currentImage);
-                            const imageRect = currentImage.getBoundingClientRect();
-
-                            this.ui.hideImageButton();
-                            this.controller.lastSessionId = null;
-                            this.actions.handleImageChat(imageUrl, imageRect);
-                        }
-                        break;
-
-                    case 'image_extract':
-                        {
-                            const currentImage = this.imageDetector.getCurrentImage();
-                            if (!currentImage) return;
-
-                            const imageUrl = await this._resolveImageUrl(currentImage);
-                            const imageRect = currentImage.getBoundingClientRect();
-
-                            this.ui.hideImageButton();
-                            this.controller.lastSessionId = null;
-                            this.actions.handleImagePrompt(
-                                imageUrl,
-                                imageRect,
-                                'ocr',
-                                currentModel
-                            );
-                        }
-                        break;
-
-                    case 'image_translate':
-                        {
-                            const currentImage = this.imageDetector.getCurrentImage();
-                            if (!currentImage) return;
-
-                            const imageUrl = await this._resolveImageUrl(currentImage);
-                            const imageRect = currentImage.getBoundingClientRect();
-
-                            this.ui.hideImageButton();
-                            this.controller.lastSessionId = null;
-                            this.actions.handleImagePrompt(
-                                imageUrl,
-                                imageRect,
-                                'translate',
-                                currentModel
-                            );
-                        }
-                        break;
-
-                    case 'image_remove_bg':
-                    case 'image_remove_text':
-                    case 'image_remove_watermark':
-                    case 'image_upscale':
-                    case 'image_expand':
-                        {
-                            const currentImage = this.imageDetector.getCurrentImage();
-                            if (!currentImage) return;
-
-                            const imageUrl = await this._resolveImageUrl(currentImage);
-                            const imageRect = currentImage.getBoundingClientRect();
-
-                            this.ui.hideImageButton();
-                            this.controller.lastSessionId = null;
-
-                            let mode = 'remove_text';
-                            if (actionType === 'image_upscale') mode = 'upscale';
-                            if (actionType === 'image_remove_bg') mode = 'remove_bg';
-                            if (actionType === 'image_remove_watermark') mode = 'remove_watermark';
-                            if (actionType === 'image_expand') mode = 'expand';
-
-                            this.actions.handleImagePrompt(imageUrl, imageRect, mode, currentModel);
-                        }
-                        break;
-
-                    case 'ask':
-                        if (this.controller.currentSelection) {
-                            this.controller.hide();
-                            this.ui.showAskWindow(
-                                this.controller.lastRect,
-                                this.controller.currentSelection,
-                                window.GeminiToolbarStrings?.ask || 'Ask Gemini',
-                                this.controller.lastMousePoint
-                            );
-                            this.controller.visible = true;
-                        }
-                        break;
-
-                    case 'translate':
-                    case 'explain':
-                    case 'summarize':
-                        if (!this.controller.currentSelection) return;
-                        {
-                            const modifiers = actionPayload?.modifiers;
-                            const includePageContext =
-                                actionType === 'explain' &&
-                                (this.controller.explainPageContextEnabled !== false ||
-                                    (modifiers ? !!modifiers.shift : false));
-                            this.controller.lastSessionId = null;
-                            this.actions.handleQuickAction(
-                                actionType,
-                                this.controller.currentSelection,
-                                this.controller.lastRect,
-                                currentModel,
-                                this.controller.lastMousePoint,
-                                { includePageContext }
-                            );
-                        }
-                        break;
-
-                    case 'generate_image':
-                        if (!this.controller.currentSelection) return;
-                        this.controller.lastSessionId = null;
-                        this.actions.handleGenerateImage(
-                            this.controller.currentSelection,
-                            this.controller.lastRect,
-                            currentModel,
-                            this.controller.lastMousePoint
+            const imageMode = IMAGE_ACTION_MODES.get(actionType);
+            if (imageMode) {
+                try {
+                    const image = await this._beginImageAction(sequence);
+                    if (!image) return;
+                    const { imageUrl, imageRect } = image;
+                    if (imageMode === 'chat') {
+                        this.actions.handleImageChat(imageUrl, imageRect);
+                    } else {
+                        this.actions.handleImagePrompt(
+                            imageUrl,
+                            imageRect,
+                            imageMode,
+                            currentModel
                         );
-                        break;
-
-                    case 'read_selection':
-                        if (!this.controller.currentSelection) return;
-                        this.controller.readSelectionAloud();
-                        break;
-
-                    case 'read_page':
-                        this.controller.readPageAloud();
-                        break;
-
-                    case 'grammar':
-                        if (!this.controller.currentSelection) return;
-                        this.ui.setGrammarMode(
-                            true,
-                            this.inputManager.source,
-                            this.inputManager.range
-                        );
-                        this.controller.lastSessionId = null;
-                        this.actions.handleQuickAction(
-                            actionType,
-                            this.controller.currentSelection,
-                            this.controller.lastRect,
-                            currentModel,
-                            this.controller.lastMousePoint
-                        );
-                        break;
-
-                    case 'custom_selection_tool':
-                        if (!this.controller.currentSelection || !actionPayload) return;
-                        this.controller.lastSessionId = null;
-                        this.actions.handleCustomSelectionTool(
-                            actionPayload,
-                            this.controller.currentSelection,
-                            this.controller.lastRect,
-                            currentModel,
-                            this.controller.lastMousePoint
-                        );
-                        break;
-
-                    case 'insert_result':
-                        this._handleInsert(actionPayload, false);
-                        break;
-
-                    case 'replace_result':
-                        this._handleInsert(actionPayload, true);
-                        break;
-
-                    case 'submit_ask':
-                        {
-                            const question = actionPayload;
-                            const context = this.controller.forcePageContext
-                                ? '__PAGE_CONTEXT_FORCE__'
-                                : this.controller.currentSelection;
-                            if (question) {
-                                this.actions.handleSubmitAsk(
-                                    question,
-                                    context,
-                                    this.controller.lastSessionId,
-                                    currentModel
-                                );
-                            }
-                        }
-                        break;
-
-                    case 'retry_ask':
-                        this.actions.handleRetry();
-                        break;
-
-                    case 'cancel_ask':
-                        this.actions.handleCancel();
-                        this.ui.hideAskWindow();
-                        this.controller.visible = false;
-                        this.controller.lastSessionId = null;
-                        this.controller.clearForcePageContext?.();
-                        break;
-
-                    case 'toggle_pin':
-                        this.ui.toggleWindowPinned?.();
-                        break;
-
-                    case 'stop_ask':
-                        this.actions.handleCancel();
-                        this.ui.stopLoading();
-                        break;
-
-                    case 'continue_chat': {
-                        const opened = await this.actions.handleContinueChat(
-                            this.controller.lastSessionId
-                        );
-                        if (!opened) {
-                            break;
-                        }
-                        this.ui.hideAskWindow();
-                        this.controller.visible = false;
-                        this.controller.lastSessionId = null;
-                        this.controller.clearForcePageContext?.();
-                        break;
                     }
+                } catch {
+                    if (sequence === this.actionSequence) await this._showImageLoadError();
                 }
-            } catch (error) {
-                if (this._isImageAction(actionType)) {
-                    await this._showImageLoadError();
-                    return;
+                return;
+            }
+
+            switch (actionType) {
+                case 'copy_selection':
+                    if (this.controller.currentSelection) {
+                        navigator.clipboard
+                            .writeText(this.controller.currentSelection)
+                            .then(() => this.ui.showCopySelectionFeedback(true))
+                            .catch((clipboardError) => {
+                                console.error('Failed to copy text:', clipboardError);
+                                this.ui.showCopySelectionFeedback(false);
+                            });
+                    }
+                    break;
+
+                case 'ask':
+                    if (this.controller.currentSelection) {
+                        this.controller.hide();
+                        this.ui.showAskWindow(
+                            this.controller.lastRect,
+                            this.controller.currentSelection,
+                            window.GeminiToolbarStrings?.ask || 'Ask Gemini',
+                            this.controller.lastMousePoint
+                        );
+                        this.controller.visible = true;
+                    }
+                    break;
+
+                case 'translate':
+                case 'explain':
+                case 'summarize':
+                case 'grammar': {
+                    if (!this.controller.currentSelection) return;
+                    const source = this.inputManager.source;
+                    const includePageContext =
+                        actionType === 'explain' &&
+                        (this.controller.explainPageContextEnabled !== false ||
+                            actionPayload?.modifiers?.shift === true);
+                    this.controller.lastSessionId = null;
+                    const shown = await this.actions.handleQuickAction(
+                        actionType,
+                        this.controller.currentSelection,
+                        this.controller.lastRect,
+                        currentModel,
+                        this.controller.lastMousePoint,
+                        { includePageContext }
+                    );
+                    if (shown !== false && actionType === 'grammar') {
+                        this.grammarSource = source;
+                        this.ui.setGrammarMode(Boolean(source));
+                    }
+                    break;
                 }
-                throw error;
+
+                case 'generate_image':
+                    if (!this.controller.currentSelection) return;
+                    this.controller.lastSessionId = null;
+                    this.actions.handleGenerateImage(
+                        this.controller.currentSelection,
+                        this.controller.lastRect,
+                        currentModel,
+                        this.controller.lastMousePoint
+                    );
+                    break;
+
+                case 'read_selection':
+                    if (!this.controller.currentSelection) return;
+                    this.controller.readSelectionAloud();
+                    break;
+
+                case 'read_page':
+                    this.controller.readPageAloud();
+                    break;
+
+                case 'custom_selection_tool':
+                    if (!this.controller.currentSelection || !actionPayload) return;
+                    this.controller.lastSessionId = null;
+                    this.actions.handleCustomSelectionTool(
+                        actionPayload,
+                        this.controller.currentSelection,
+                        this.controller.lastRect,
+                        currentModel,
+                        this.controller.lastMousePoint
+                    );
+                    break;
+
+                case 'insert_result':
+                    this._handleInsert(actionPayload, false);
+                    break;
+
+                case 'replace_result':
+                    this._handleInsert(actionPayload, true);
+                    break;
+
+                case 'submit_ask':
+                    if (actionPayload) {
+                        this.actions.handleSubmitAsk(
+                            actionPayload,
+                            this.controller.askContext,
+                            this.controller.lastSessionId,
+                            currentModel,
+                            this.controller.includePageContext
+                        );
+                    }
+                    break;
+
+                case 'retry_ask':
+                    this.actions.handleRetry();
+                    break;
+
+                case 'cancel_ask':
+                    this.actions.handleCancel();
+                    this._closeConversation();
+                    break;
+
+                case 'toggle_pin':
+                    this.ui.toggleWindowPinned();
+                    break;
+
+                case 'stop_ask':
+                    this.actions.handleCancel();
+                    this.ui.stopLoading();
+                    break;
+
+                case 'continue_chat': {
+                    const opened = await this.actions.handleContinueChat(
+                        this.controller.lastSessionId
+                    );
+                    if (opened && sequence === this.actionSequence) this._closeConversation();
+                    break;
+                }
             }
         }
 
-        _isImageAction(actionType) {
-            return typeof actionType === 'string' && actionType.startsWith('image_');
+        _closeConversation() {
+            this.ui.hideAskWindow();
+            this.controller.visible = false;
+            this.controller.lastSessionId = null;
         }
 
         async _showImageLoadError() {
@@ -294,11 +227,12 @@
             if (!imageRect) return;
 
             this.ui.hideImageButton();
-            await this.ui.showAskWindow(
+            const shown = await this.ui.showAskWindow(
                 imageRect,
                 null,
                 window.GeminiToolbarStrings?.imageTools || 'Image tools'
             );
+            if (shown === false) return;
             this.ui.showError(
                 window.GeminiToolbarStrings?.errors?.imageLoadFailed ||
                     'Could not read this image. Try opening the original image or choose another one.'
@@ -328,23 +262,13 @@
         }
 
         _handleInsert(text, replace) {
-            if (!this.inputManager.hasSource()) {
-                navigator.clipboard
-                    .writeText(text)
-                    .then(() => {
-                        this.ui.showError('Text copied to clipboard (not in editable field)');
-                    })
-                    .catch(() => {
-                        this.ui.showError('Cannot insert: not in editable field');
-                    });
-                return;
-            }
-
-            const success = this.inputManager.insert(text, replace);
-            if (success) {
-                this.ui.showInsertReplaceButtons(false);
-            } else {
-                this.ui.showError('Failed to insert text');
+            const source = this.grammarSource;
+            if (!source) return;
+            this.grammarSource = null;
+            this.ui.resetGrammarMode();
+            if (!this.inputManager.insert(text, replace, source)) {
+                this.ui.view.elements.contextPreview.textContent =
+                    window.GeminiToolbarStrings.errors.selectionChanged;
             }
         }
     }

@@ -19,6 +19,7 @@ export function createPageShortcutCommandHandler({
     showPageChatForTab,
     summarizePageForTab,
     startAreaOcrForTab,
+    startAreaSnipForTab,
 }) {
     return (request, sender, sendResponse) => {
         if (request.action === 'SHOW_QUICK_ASK_FROM_SHORTCUT') {
@@ -53,6 +54,18 @@ export function createPageShortcutCommandHandler({
                 sendResponse,
                 () => startAreaOcrForTab(sender.tab),
                 'Could not start area OCR from shortcut'
+            );
+            return true;
+        }
+
+        if (request.action === 'START_SNIP_FROM_SHORTCUT') {
+            respondWithShortcutTask(
+                sendResponse,
+                () =>
+                    typeof startAreaSnipForTab === 'function'
+                        ? startAreaSnipForTab(sender.tab)
+                        : Promise.resolve(),
+                'Could not start screenshot capture from shortcut'
             );
             return true;
         }

@@ -56,13 +56,15 @@ async function installContentIndex(storageResult, options = {}) {
 
 describe('content index text selection blacklist', () => {
     beforeEach(() => {
+        document.body.replaceChildren();
         delete window.GeminiSelectionBlacklist;
         delete window.GeminiContentSettingsSync;
         delete window.GeminiContentSettingsSyncInitialized;
         delete window.GeminiNexusContentReady;
         delete window.GeminiNexusToolbarControllerInstance;
         delete window.GeminiNexusSelectionOverlayInstance;
-        document.body.innerHTML = '';
+        delete window.GeminiNexusFloatingBubbleInstance;
+        delete window.GeminiFloatingBubble;
     });
 
     it('disables selection toolbar on blacklisted current pages', async () => {
@@ -101,26 +103,31 @@ describe('content index text selection blacklist', () => {
         expect(controller.setSelectionEnabled).toHaveBeenCalledWith(true);
     });
 
-    it('removes leftover toolbar hosts before creating a fresh controller', async () => {
-        document.body.innerHTML =
-            '<div id="gemini-nexus-toolbar-host"></div><div class="gemini-bubble-host"></div>';
+    it('clears only stale Nexus toolbar hosts when starting a new controller', async () => {
+        document.body.innerHTML = `
+            <div id="gemini-nexus-toolbar-host"></div>
+            <div class="gemini-bubble-host"></div>
+            <div id="other" data-gemini-nexus-ui="toolbar"></div>
+            <div id="gemini-nexus-toolbar-host" data-gemini-nexus-ui="toolbar"></div>
+            <div id="gemini-nexus-toolbar-host" data-gemini-nexus-ui="toolbar"></div>
+        `;
+        const [pageElement, , otherToolbar] = document.body.children;
 
-        await installContentIndex({
-            geminiTextSelectionEnabled: true,
-            geminiTextSelectionBlacklist: '',
-        });
+        await installContentIndex({ geminiTextSelectionEnabled: true });
 
-        expect(document.getElementById('gemini-nexus-toolbar-host')).toBeNull();
-        expect(document.querySelector('.gemini-bubble-host')).toBeNull();
+        expect([...document.body.children]).toEqual([pageElement, otherToolbar]);
     });
 
     it('rebinds shortcut events and message routing when content scripts are reinjected', async () => {
         vi.resetModules();
+        const liveHost = document.createElement('div');
+        liveHost.id = 'gemini-nexus-toolbar-host';
+        liveHost.dataset.geminiNexusUi = 'toolbar';
+        document.body.append(liveHost);
         const controller = {};
         const selectionOverlay = {};
         const shortcuts = { setController: vi.fn() };
         const router = { init: vi.fn() };
-        document.body.innerHTML = '<div id="gemini-nexus-toolbar-host"></div>';
 
         window.GeminiNexusPageGuard = { isDisabled: false };
         window.GeminiNexusContentReady = true;
@@ -140,6 +147,7 @@ describe('content index text selection blacklist', () => {
 
         expect(shortcuts.setController).toHaveBeenCalledWith(controller);
         expect(window.GeminiToolbarController).not.toHaveBeenCalled();
+        expect(liveHost.isConnected).toBe(true);
         expect(router.init).toHaveBeenCalledWith(controller, selectionOverlay);
     });
 
@@ -185,6 +193,24 @@ describe('content index text selection blacklist', () => {
         expect(window.GeminiToolbarController).toHaveBeenCalled();
         expect(window.GeminiNexusContentReady).toBe(true);
         expect(shortcuts.setController).toHaveBeenCalledWith(newController);
+    });
+
+    it('reattaches the detached toolbar host without duplicating the controller or listeners', async () => {
+        const { controller } = await installContentIndex({});
+        const host = document.createElement('div');
+        host.id = 'gemini-nexus-toolbar-host';
+        controller.ui = { host };
+        const bubbleHost = document.createElement('div');
+        window.GeminiNexusFloatingBubbleInstance = { host: bubbleHost };
+        window.GeminiMessageRouter.isInitialized = true;
+        vi.resetModules();
+        await import('./index.js');
+        expect(host.isConnected).toBe(true);
+        expect(bubbleHost.isConnected).toBe(true);
+        expect(chrome.storage.onChanged.addListener).toHaveBeenCalledOnce();
+        host.remove();
+        expect(window.GeminiToolbarController).toHaveBeenCalledOnce();
+        expect(window.GeminiMessageRouter.init).toHaveBeenCalledOnce();
     });
 
     it('creates a fresh selection overlay when reinjecting over an older ready page', async () => {

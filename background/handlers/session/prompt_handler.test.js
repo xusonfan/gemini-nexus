@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { hasInlinePageSnapshot, PromptHandler } from './prompt_handler.js';
+import { PromptHandler } from './prompt_handler.js';
+import { hasInlinePageSnapshot } from '../../control/snapshot/marker.js';
 import { buildToolContinuationPrompt } from './prompt/tool_loop.js';
 import {
     appendAiMessage,
@@ -58,6 +59,61 @@ describe('PromptHandler concurrency', () => {
         };
     });
 
+    it('keeps Web progress scoped to the generating session across tab switches and persists only the post-send error', async () => {
+        const sessionManager = {
+            handleSendPrompt: vi.fn(async (_request, _update, _key, progress) => {
+                progress('recovering');
+                _update('partial text');
+                return {
+                    action: 'GEMINI_REPLY',
+                    sessionId: 'session-1',
+                    status: 'error',
+                    text: 'Already sent',
+                    webSent: true,
+                    retryable: false,
+                };
+            }),
+        };
+        const handler = new PromptHandler(sessionManager, null, null);
+        await new Promise((resolve) =>
+            handler.handle(
+                {
+                    action: 'SEND_PROMPT',
+                    sessionId: 'session-1',
+                    text: 'test',
+                    sidePanelTabId: 11,
+                    requestId: 'current',
+                },
+                resolve
+            )
+        );
+        sessionManager.handleSendPrompt.mock.calls[0][3]('loading');
+        expect(chrome.runtime.sendMessage).toHaveBeenNthCalledWith(1, {
+            action: 'GEMINI_WEB_PROGRESS',
+            source: 'sidepanel',
+            requestId: 'current',
+            sessionId: 'session-1',
+            stage: 'recovering',
+        });
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(3);
+        expect(chrome.runtime.sendMessage).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ action: 'GEMINI_STREAM_UPDATE', requestId: 'current' })
+        );
+        expect(chrome.runtime.sendMessage).toHaveBeenNthCalledWith(
+            3,
+            expect.objectContaining({
+                action: 'GEMINI_REPLY',
+                status: 'error',
+                requestId: 'current',
+            })
+        );
+        expect(appendAiMessage).toHaveBeenCalledExactlyOnceWith(
+            'session-1',
+            expect.objectContaining({ webSent: true, retryable: false, text: 'Already sent' })
+        );
+    });
+
     it('cancels and notifies a superseded prompt without accepting its late success', async () => {
         const first = deferred();
         const second = deferred();
@@ -75,6 +131,7 @@ describe('PromptHandler concurrency', () => {
         handler.handle(
             {
                 action: 'SEND_PROMPT',
+                requestId: 'first',
                 text: 'first',
                 model: 'gemini-test',
                 sessionId: 'session-1',
@@ -87,6 +144,7 @@ describe('PromptHandler concurrency', () => {
         handler.handle(
             {
                 action: 'SEND_PROMPT',
+                requestId: 'second',
                 text: 'second',
                 model: 'gemini-test',
                 sessionId: 'session-2',
@@ -100,6 +158,7 @@ describe('PromptHandler concurrency', () => {
             expect.objectContaining({
                 action: 'GEMINI_REPLY',
                 sessionId: 'session-1',
+                requestId: 'first',
                 status: 'cancelled',
             })
         );
@@ -133,6 +192,7 @@ describe('PromptHandler concurrency', () => {
             expect.objectContaining({
                 action: 'GEMINI_REPLY',
                 sessionId: 'session-2',
+                requestId: 'second',
                 status: 'success',
             })
         );
@@ -200,7 +260,10 @@ describe('PromptHandler concurrency', () => {
         await vi.waitFor(() =>
             expect(controlManager.setControlTaskTitle).toHaveBeenCalledWith('Scroll OpenAI news')
         );
-        expect(controlManager.enableControl).toHaveBeenCalledWith({ createDefaultTab: false });
+        expect(controlManager.enableControl).toHaveBeenCalledWith({
+            createDefaultTab: false,
+            isCancelled: expect.any(Function),
+        });
     });
 
     it('does not create a default Google tab for host-tab prompts with webpage context', async () => {
@@ -260,7 +323,11 @@ describe('PromptHandler concurrency', () => {
         );
 
         await vi.waitFor(() =>
-            expect(controlManager.enableControl).toHaveBeenCalledWith({ createDefaultTab: false })
+            expect(controlManager.enableControl).toHaveBeenCalledWith({
+                createDefaultTab: false,
+                targetTabId: 123,
+                isCancelled: expect.any(Function),
+            })
         );
     });
 
@@ -320,66 +387,88 @@ describe('PromptHandler concurrency', () => {
         );
 
         await vi.waitFor(() =>
-            expect(controlManager.enableControl).toHaveBeenCalledWith({ createDefaultTab: true })
+            expect(controlManager.enableControl).toHaveBeenCalledWith({
+                createDefaultTab: true,
+                isCancelled: expect.any(Function),
+            })
         );
     });
 
-    it('does not send a prompt when edited session snapshot persistence fails', async () => {
-        globalThis.chrome = {
-            runtime: {
-                sendMessage: vi.fn(() => Promise.resolve()),
-            },
-            storage: {
-                local: {
-                    get: vi.fn(() => Promise.resolve({ geminiProvider: 'official' })),
-                },
-            },
-        };
-        replaceSessionSnapshot.mockResolvedValueOnce(false);
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const sessionManager = {
-            handleSendPrompt: vi.fn(() =>
-                Promise.resolve({
-                    action: 'GEMINI_REPLY',
-                    sessionId: 'session-1',
-                    status: 'success',
-                    text: 'done',
-                })
-            ),
-        };
+    it.each([
+        ['conflicting edit', 'en', 'Reopen the conversation'],
+        ['lock rejection', 'zh-CN', '请重新打开对话'],
+    ])('keeps a failed edit local on %s', async (reason, locale, expected) => {
+        chrome.i18n = { getUILanguage: () => locale };
+        chrome.storage = { local: { get: async () => ({ geminiProvider: 'official' }) } };
+        if (reason === 'lock rejection') {
+            replaceSessionSnapshot.mockRejectedValueOnce(new Error('lock unavailable'));
+        } else {
+            replaceSessionSnapshot.mockResolvedValueOnce(false);
+        }
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const sessionManager = { handleSendPrompt: vi.fn() };
         const handler = new PromptHandler(sessionManager, null, null);
-        const sendResponse = vi.fn();
-
+        const request = {
+            action: 'SEND_PROMPT',
+            requestId: 'edit',
+            text: 'Edited prompt',
+            sessionId: 'session-1',
+            sessionSnapshot: {
+                id: 'session-1',
+                messages: [{ role: 'user', text: 'Edited prompt' }],
+            },
+        };
         try {
-            handler.handle(
-                {
-                    action: 'SEND_PROMPT',
-                    text: 'Edited prompt',
-                    model: 'gemini-test',
-                    sessionId: 'session-1',
-                    sessionSnapshot: {
-                        id: 'session-1',
-                        messages: [{ role: 'user', text: 'Edited prompt' }],
-                    },
-                },
-                sendResponse
-            );
-
-            await vi.waitFor(() =>
-                expect(sendResponse).toHaveBeenCalledWith({ status: 'completed' })
-            );
+            await new Promise((resolve) => handler.handle(request, resolve));
             expect(sessionManager.handleSendPrompt).not.toHaveBeenCalled();
-            expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            expect(appendAiMessage).not.toHaveBeenCalled();
+            expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
                 action: 'GEMINI_REPLY',
                 sessionId: 'session-1',
-                text: 'Error: Could not save edited session before sending prompt.',
+                requestId: 'edit',
+                text: expect.stringContaining(expected),
                 status: 'error',
                 errorKind: 'unknown',
                 retryable: false,
             });
         } finally {
-            errorSpy.mockRestore();
+            warnSpy.mockRestore();
         }
+    });
+
+    it('still saves a provider failure after committing the edited prompt', async () => {
+        chrome.storage = { local: { get: async () => ({ geminiProvider: 'official' }) } };
+        replaceSessionSnapshot.mockResolvedValueOnce(true);
+        const handler = new PromptHandler(
+            {
+                handleSendPrompt: vi.fn(async () => ({
+                    action: 'GEMINI_REPLY',
+                    status: 'error',
+                    text: 'API failure',
+                })),
+            },
+            null,
+            null
+        );
+        await new Promise((resolve) =>
+            handler.handle(
+                {
+                    action: 'SEND_PROMPT',
+                    requestId: 'edited',
+                    text: 'Saved edit',
+                    sessionId: 'session-1',
+                    sessionSnapshot: {
+                        id: 'session-1',
+                        messages: [{ role: 'user', text: 'Saved edit' }],
+                    },
+                },
+                resolve
+            )
+        );
+        expect(appendAiMessage).toHaveBeenCalledExactlyOnceWith(
+            'session-1',
+            expect.objectContaining({ text: 'API failure' })
+        );
     });
 });
 
@@ -464,9 +553,30 @@ describe('PromptHandler AI title generation', () => {
                 text: expect.stringContaining('请根据以下对话内容'),
             }),
             expect.any(Function),
-            'auxiliary:title'
+            'auxiliary:title:session-1'
         );
         expect(updateSessionTitle).toHaveBeenCalledWith('session-1', '央行降息与房贷策略');
+    });
+
+    it('并行生成标题时按会话隔离取消请求，并沿用快捷问答的服务商', async () => {
+        chrome.storage.local.get.mockResolvedValue({
+            geminiSessions: [{ id: 'tab-a' }, { id: 'tab-b' }],
+        });
+        const sessionManager = { handleSendPrompt: vi.fn() };
+        const handler = new PromptHandler(sessionManager, null, null);
+        await Promise.all(
+            ['tab-a', 'tab-b'].map((sessionId) =>
+                handler.generateAiTitle(sessionId, '问题', '回答', 'model', { provider: 'openai' })
+            )
+        );
+        expect(getConnectionSettings).toHaveBeenCalledWith({ provider: 'openai' });
+        for (const id of ['tab-a', 'tab-b']) {
+            expect(sessionManager.handleSendPrompt).toHaveBeenCalledWith(
+                expect.objectContaining({ provider: 'openai' }),
+                expect.any(Function),
+                'auxiliary:title:' + id
+            );
+        }
     });
 
     it('skips retitling after later AI turns', async () => {
@@ -509,7 +619,7 @@ describe('PromptHandler AI title generation', () => {
         expect(sessionManager.handleSendPrompt).toHaveBeenCalledWith(
             expect.objectContaining({ model: 'gemini-3.8-flash' }),
             expect.any(Function),
-            'auxiliary:title'
+            'auxiliary:title:session-1'
         );
     });
 
@@ -544,7 +654,7 @@ describe('PromptHandler AI title generation', () => {
 
         const abortKeys = sessionManager.handleSendPrompt.mock.calls.map((call) => call[2]);
         expect(abortKeys).toEqual(
-            expect.arrayContaining(['auxiliary:title', 'auxiliary:follow-up'])
+            expect.arrayContaining(['auxiliary:title:session-1', 'auxiliary:follow-up:session-1'])
         );
         expect(new Set(abortKeys).size).toBe(2);
         expect(updateSessionTitle).toHaveBeenCalledWith('session-1', '央行降息与房贷策略');
@@ -584,5 +694,128 @@ describe('PromptHandler AI title generation', () => {
             sessionId: 'session-1',
             status: 'success',
         });
+    });
+});
+
+describe('browser prompt lifecycle', () => {
+    let epoch, manager, session, handler, request;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        epoch = 1;
+        manager = {
+            getControlEpoch: () => epoch,
+            isControlEpochCurrent: (n) => epoch === n,
+            setOwnerSidePanelTabId: vi.fn(),
+            setControlTaskTitle: vi.fn(),
+            getTargetTabId: vi.fn(() => 4),
+            getSnapshot: vi.fn(async () => 'first tree'),
+            enableControl: vi.fn(),
+            execute: vi.fn(),
+        };
+        session = { handleSendPrompt: vi.fn(), cancelCurrentRequest: vi.fn() };
+        handler = new PromptHandler(session, manager, null);
+        request = { text: 'check', enableBrowserControl: true };
+        globalThis.chrome = {
+            runtime: { sendMessage: vi.fn(async () => {}) },
+            tabs: { get: vi.fn(async () => ({ id: 4, url: 'https://first.test' })) },
+            storage: { local: { get: vi.fn(async () => ({ geminiProvider: 'official' })) } },
+        };
+    });
+    it('never re-enables after a stop while saving the edited prompt', async () => {
+        const pending = deferred();
+        replaceSessionSnapshot.mockReturnValueOnce(pending.promise);
+        const done = new Promise((resolve) =>
+            handler.handle({ ...request, sessionSnapshot: { id: 'edit' } }, resolve)
+        );
+        await vi.waitFor(() => expect(replaceSessionSnapshot).toHaveBeenCalled());
+        epoch++;
+        pending.resolve(true);
+        await done;
+        expect(manager.enableControl).not.toHaveBeenCalled();
+        expect(manager.setControlTaskTitle).not.toHaveBeenCalled();
+        expect(session.handleSendPrompt).not.toHaveBeenCalled();
+    });
+    it('does not send a model request on failed activation', async () => {
+        manager.getTargetTabId.mockReturnValue(null);
+        manager.enableControl.mockResolvedValue(false);
+        await new Promise((resolve) => handler.handle(request, resolve));
+        expect(session.handleSendPrompt).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'error' })
+        );
+    });
+    it('rejects a late activation after stopping and restarting', async () => {
+        manager.getTargetTabId.mockReturnValueOnce(null);
+        const pending = deferred();
+        manager.enableControl.mockImplementation(() => {
+            epoch++;
+            return pending.promise;
+        });
+        const done = new Promise((resolve) => handler.handle(request, resolve));
+        epoch++;
+        pending.resolve(true);
+        await done;
+        expect(session.handleSendPrompt).not.toHaveBeenCalled();
+        expect(manager.getSnapshot).not.toHaveBeenCalled();
+    });
+    it('filters stale streams and native actions when the target is invalidated', async () => {
+        const pending = deferred();
+        session.handleSendPrompt.mockReturnValue(pending.promise);
+        const done = new Promise((resolve) => handler.handle(request, resolve));
+        await vi.waitFor(() => expect(session.handleSendPrompt).toHaveBeenCalled());
+        epoch++;
+        session.handleSendPrompt.mock.calls[0][1]('late');
+        pending.resolve({
+            status: 'success',
+            functionCalls: [{ name: 'click', args: { uid: '1' } }],
+        });
+        await done;
+        expect(manager.setOwnerSidePanelTabId).not.toHaveBeenCalled();
+        expect(manager.execute).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'cancelled' })
+        );
+    });
+    it('passes a native screenshot and the latest tree into the next turn without the initial URL', async () => {
+        vi.useFakeTimers();
+        try {
+            manager.getTargetTabId.mockReturnValueOnce(null);
+            manager.enableControl.mockImplementation(async ({ isCancelled }) => {
+                epoch++;
+                return !isCancelled();
+            });
+            manager.execute.mockImplementation(async () => {
+                manager.getTargetTabId.mockReturnValue(7);
+                chrome.tabs.get.mockResolvedValue({ id: 7, url: 'https://next.test' });
+                manager.getSnapshot.mockResolvedValue('second tree');
+                return { text: 'Captured', image: 'aW1hZ2U=' };
+            });
+            session.handleSendPrompt
+                .mockResolvedValueOnce({
+                    status: 'success',
+                    functionCalls: [{ id: 's', name: 'take_screenshot', args: {} }],
+                })
+                .mockResolvedValueOnce({ status: 'success', text: 'done' });
+            const done = new Promise((resolve) => handler.handle(request, resolve));
+            await vi.advanceTimersByTimeAsync(5000);
+            await done;
+            const [first, second] = session.handleSendPrompt.mock.calls.map(([payload]) => payload);
+            expect(manager.execute).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ controlEpoch: 2, isCancelled: expect.any(Function) })
+            );
+            expect(first.systemInstruction).toContain('first tree');
+            expect(second.systemInstruction).not.toContain('first.test');
+            expect(second.systemInstruction).not.toContain('first tree');
+            expect(second.systemInstruction).toContain('Browser Control Enabled');
+            expect(second.isCancelled).toBeUndefined();
+            expect(second.officialUserParts[0].functionResponse.response.output).toContain(
+                'second tree'
+            );
+            expect(second.files).toMatchObject([{ base64: 'data:image/png;base64,aW1hZ2U=' }]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

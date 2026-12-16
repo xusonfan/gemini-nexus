@@ -1,12 +1,3 @@
-@keyframes spin {
-    0% {
-        transform: rotate(0deg);
-    }
-    100% {
-        transform: rotate(360deg);
-    }
-}
-
 @keyframes pulse {
     0% {
         opacity: 0.5;
@@ -33,7 +24,6 @@
     border: none !important;
     pointer-events: auto;
     opacity: 1;
-    transform: translateY(-2px) !important;
 }
 
 [data-theme='dark'] #send.generating {
@@ -42,7 +32,6 @@
 
 #send.generating:hover {
     background: #b91c1c !important;
-    transform: translateY(-2px) !important;
 }
 
 [data-theme='dark'] #send.generating:hover {

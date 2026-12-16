@@ -2,15 +2,34 @@
     window.GeminiNexusShortcutFrameBridgeReady = true;
     window.GeminiNexusShortcutFrameBridge?.destroy?.();
 
+    // This bridge runs as its own `all_frames: true` / `document_start`
+    // content_scripts entry, while shared/config/constants_global.js is loaded
+    // by the main bundle (`all_frames: false`, `document_end`). So
+    // globalThis.GeminiNexusConfig is not reliably available here and these
+    // defaults must stay self-contained. Keep them in sync with
+    // shared/config/constants_global.js when changing a shortcut default.
     const DEFAULT_SHORTCUTS = Object.freeze({
         quickAsk: 'Alt+Q',
         openPanel: 'Alt+G',
         summarizePage: 'Alt+Shift+G',
         pageChat: 'Alt+Shift+Q',
-        browserControl: 'Ctrl+B',
+        browserControl: 'Alt+Shift+B',
         ocrCapture: 'Alt+O',
+        snipCapture: 'Alt+S',
     });
     const LEGACY_DEFAULT_SHORTCUTS = Object.freeze([
+        Object.freeze({
+            quickAsk: 'Alt+Q',
+            openPanel: 'Alt+G',
+            browserControl: 'Alt+Shift+B',
+            ocrCapture: 'Alt+O',
+        }),
+        Object.freeze({
+            quickAsk: 'Alt+Q',
+            openPanel: 'Alt+G',
+            browserControl: 'Ctrl+B',
+            ocrCapture: 'Alt+O',
+        }),
         Object.freeze({
             quickAsk: 'Ctrl+Q',
             openPanel: 'Alt+G',
@@ -77,8 +96,21 @@
     function matchShortcut(event, shortcutString) {
         if (!shortcutString || typeof shortcutString !== 'string') return false;
         if (!event || typeof event.key !== 'string') return false;
+        if (
+            event.defaultPrevented ||
+            event.repeat ||
+            event.isComposing ||
+            event.keyCode === 229 ||
+            event.which === 229 ||
+            event.key === 'Process'
+        )
+            return false;
 
-        const parts = shortcutString.split('+').map((part) => part.trim().toLowerCase());
+        // Older settings recorded a literal plus as '+' or e.g. 'Ctrl++'.
+        const parts = shortcutString
+            .replace(/(^|\+)\+$/, '$1plus')
+            .split('+')
+            .map((part) => part.trim().toLowerCase());
         const key = event.key.toLowerCase();
 
         if (event.ctrlKey !== parts.includes('ctrl')) return false;
@@ -90,7 +122,23 @@
         if (mainKeys.length !== 1) return false;
 
         const mainKey = mainKeys[0];
-        return key === mainKey || getCodeKey(event) === mainKey;
+        if (mainKey === 'space') return key === ' ' || event.code === 'Space';
+        if (mainKey === 'plus') return key === '+';
+        return !!mainKey && (key === mainKey || getCodeKey(event) === mainKey);
+    }
+
+    function isEditableShortcutTarget(target) {
+        if (!(target instanceof Element)) return false;
+        if (target.isContentEditable) return true;
+        if (
+            target.closest?.(
+                '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'
+            )
+        ) {
+            return true;
+        }
+        const tagName = target.tagName.toLowerCase();
+        return tagName === 'input' || tagName === 'textarea' || tagName === 'select';
     }
 
     function sendRuntimeMessage(message) {
@@ -105,8 +153,10 @@
     class ShortcutFrameBridge {
         constructor() {
             this.appShortcuts = {};
+            this.chromeCommandShortcuts = {};
             this.handleStorageChange = this.handleStorageChange.bind(this);
             this.handleDocumentKeydown = (event) => this.handleKeydown(event);
+            this.boundRefreshChromeCommandShortcuts = this.refreshChromeCommandShortcuts.bind(this);
             this.init();
         }
 
@@ -119,16 +169,49 @@
                 }
 
                 this.appShortcuts = normalizeShortcutDefaults(result?.geminiShortcuts);
+                this.refreshChromeCommandShortcuts();
             });
 
             chrome.storage.onChanged.addListener(this.handleStorageChange);
+            window.addEventListener('focus', this.boundRefreshChromeCommandShortcuts);
             window.addEventListener('keydown', this.handleDocumentKeydown, true);
             document.addEventListener('keydown', this.handleDocumentKeydown, true);
+        }
+
+        async refreshChromeCommandShortcuts() {
+            try {
+                if (!chrome.commands?.getAll) return;
+                const commands = await chrome.commands.getAll();
+                const mapping = {
+                    quickAsk: null,
+                    openPanel: null,
+                    ocrCapture: null,
+                    browserControl: null,
+                };
+                for (const command of commands) {
+                    const shortcut = command.shortcut;
+                    if (!shortcut) continue;
+                    if (command.name === 'quick-ask') mapping.quickAsk = shortcut;
+                    else if (command.name === 'area-ocr') mapping.ocrCapture = shortcut;
+                    else if (command.name === '_execute_action') mapping.openPanel = shortcut;
+                    else if (command.name === 'browser-control') mapping.browserControl = shortcut;
+                }
+                this.chromeCommandShortcuts = mapping;
+            } catch {
+                // 静默降级
+            }
+        }
+
+        effectiveShortcut(action) {
+            const chromeManaged = this.chromeCommandShortcuts?.[action];
+            if (chromeManaged) return chromeManaged;
+            return this.appShortcuts[action];
         }
 
         destroy() {
             window.removeEventListener('keydown', this.handleDocumentKeydown, true);
             document.removeEventListener('keydown', this.handleDocumentKeydown, true);
+            window.removeEventListener('focus', this.boundRefreshChromeCommandShortcuts);
             chrome.storage?.onChanged?.removeListener?.(this.handleStorageChange);
         }
 
@@ -139,7 +222,9 @@
         }
 
         handleKeydown(event) {
-            if (matchShortcut(event, this.appShortcuts.quickAsk)) {
+            if (isEditableShortcutTarget(event.composedPath?.()[0] || event.target)) return;
+
+            if (matchShortcut(event, this.effectiveShortcut('quickAsk'))) {
                 event.preventDefault();
                 event.stopPropagation();
                 event.stopImmediatePropagation?.();
@@ -166,7 +251,7 @@
                 return;
             }
 
-            if (matchShortcut(event, this.appShortcuts.ocrCapture)) {
+            if (matchShortcut(event, this.effectiveShortcut('ocrCapture'))) {
                 event.preventDefault();
                 event.stopPropagation();
                 event.stopImmediatePropagation?.();
@@ -175,6 +260,35 @@
                     mode: 'ocr',
                     source: 'local',
                 });
+                return;
+            }
+
+            if (matchShortcut(event, this.effectiveShortcut('snipCapture'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation?.();
+                sendRuntimeMessage({
+                    action: 'START_SNIP_FROM_SHORTCUT',
+                    mode: 'snip',
+                    source: 'local',
+                });
+                return;
+            }
+
+            if (matchShortcut(event, this.effectiveShortcut('openPanel'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation?.();
+                sendRuntimeMessage({ action: 'TOGGLE_SIDE_PANEL' });
+                return;
+            }
+
+            if (matchShortcut(event, this.effectiveShortcut('browserControl'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation?.();
+                sendRuntimeMessage({ action: 'TOGGLE_SIDE_PANEL_CONTROL' });
+                return;
             }
         }
     }

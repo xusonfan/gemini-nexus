@@ -11,6 +11,51 @@ describe('ToolbarDispatcher', () => {
         await installDispatcher();
     });
 
+    it.each([true, false])(
+        'enables grammar actions only for editable selections (%s)',
+        async (editable) => {
+            const controller = {
+                currentSelection: 'Selected text',
+                lastSessionId: 'previous',
+                inputManager: { source: editable ? {} : null },
+                ui: { getSelectedModel: () => 'auto', setGrammarMode: vi.fn() },
+                actions: { handleQuickAction: vi.fn() },
+            };
+
+            await new window.GeminiToolbarDispatcher(controller).dispatch('grammar');
+            expect(controller.ui.setGrammarMode).toHaveBeenCalledWith(editable);
+            expect(controller.lastSessionId).toBeNull();
+            expect(controller.actions.handleQuickAction).toHaveBeenCalledWith(
+                'grammar',
+                'Selected text',
+                undefined,
+                'auto',
+                undefined,
+                { includePageContext: false }
+            );
+        }
+    );
+
+    it.each([
+        [true, false, true],
+        [false, false, false],
+        [false, true, true],
+    ])('解释划词时按设置和 Shift 决定是否附带网页上下文（%s，%s）', async (enabled, shift, expected) => {
+        const controller = {
+            currentSelection: '选中文本',
+            explainPageContextEnabled: enabled,
+            inputManager: {},
+            ui: { getSelectedModel: () => 'auto' },
+            actions: { handleQuickAction: vi.fn() },
+        };
+        await new window.GeminiToolbarDispatcher(controller).dispatch('explain', {
+            modifiers: { shift },
+        });
+        expect(controller.actions.handleQuickAction.mock.lastCall[5]).toEqual({
+            includePageContext: expected,
+        });
+    });
+
     it('dispatches image text translation through the image translate prompt', async () => {
         const rect = { left: 10, top: 20, width: 200, height: 120 };
         const controller = {
@@ -148,6 +193,29 @@ describe('ToolbarDispatcher', () => {
         );
     });
 
+    it('discards a slow image read after a second image action', async () => {
+        const controller = {
+            ui: { getSelectedModel: () => 'auto', hideImageButton: vi.fn() },
+            actions: { handleImagePrompt: vi.fn() },
+            imageDetector: { getCurrentImage: () => ({ getBoundingClientRect: () => ({}) }) },
+        };
+        const pending = Promise.withResolvers();
+        const dispatcher = new window.GeminiToolbarDispatcher(controller);
+        vi.spyOn(dispatcher, '_resolveImageUrl')
+            .mockReturnValueOnce(pending.promise)
+            .mockResolvedValueOnce('new');
+        const previous = dispatcher.dispatch('image_extract');
+        await dispatcher.dispatch('image_extract');
+        pending.resolve('old');
+        await previous;
+        expect(controller.actions.handleImagePrompt).toHaveBeenCalledExactlyOnceWith(
+            'new',
+            {},
+            'ocr',
+            'auto'
+        );
+    });
+
     it('shows an error when a blob image cannot be read', async () => {
         const rect = { left: 10, top: 20, width: 200, height: 120 };
         globalThis.fetch = vi.fn(async () => ({
@@ -200,18 +268,19 @@ describe('ToolbarDispatcher', () => {
             imageDetector: {},
             inputManager: {},
             currentSelection: '',
-            forcePageContext: true,
+            askContext: null,
+            includePageContext: true,
             lastSessionId: null,
-            clearForcePageContext: vi.fn(),
         };
 
         await new window.GeminiToolbarDispatcher(controller).dispatch('submit_ask', 'What is this page?');
 
         expect(controller.actions.handleSubmitAsk).toHaveBeenCalledWith(
             'What is this page?',
-            '__PAGE_CONTEXT_FORCE__',
             null,
-            'gemini-3-pro'
+            null,
+            'gemini-3-pro',
+            true
         );
     });
 
@@ -281,7 +350,6 @@ describe('ToolbarDispatcher', () => {
             inputManager: {},
             visible: true,
             lastSessionId: 'summary-session',
-            clearForcePageContext: vi.fn(),
         };
 
         await new window.GeminiToolbarDispatcher(controller).dispatch('continue_chat');
@@ -290,7 +358,6 @@ describe('ToolbarDispatcher', () => {
         expect(controller.ui.hideAskWindow).not.toHaveBeenCalled();
         expect(controller.visible).toBe(true);
         expect(controller.lastSessionId).toBe('summary-session');
-        expect(controller.clearForcePageContext).not.toHaveBeenCalled();
     });
 
     it('hides the ask window after continue-chat opens the side panel', async () => {
@@ -306,7 +373,6 @@ describe('ToolbarDispatcher', () => {
             inputManager: {},
             visible: true,
             lastSessionId: 'summary-session',
-            clearForcePageContext: vi.fn(),
         };
 
         await new window.GeminiToolbarDispatcher(controller).dispatch('continue_chat');
@@ -314,7 +380,6 @@ describe('ToolbarDispatcher', () => {
         expect(controller.ui.hideAskWindow).toHaveBeenCalledTimes(1);
         expect(controller.visible).toBe(false);
         expect(controller.lastSessionId).toBeNull();
-        expect(controller.clearForcePageContext).toHaveBeenCalledTimes(1);
     });
 
     it('dispatches selected-text image generation with the current selection', async () => {

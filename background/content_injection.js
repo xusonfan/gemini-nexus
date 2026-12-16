@@ -14,16 +14,12 @@ const BLOCKED_WEB_ORIGINS = new Set([
 const DEFAULT_CONTENT_SCRIPT_WORLD = 'ISOLATED';
 
 export function hasGeminiNexusContentScript() {
+    // Reloading the extension can leave the old toolbar in the shared page DOM.
     try {
-        // Leftover page DOM from an invalidated extension context must not count
-        // as "already injected". After a developer reload the toolbar host can
-        // still sit in the page while the isolated world is empty or orphaned.
-        if (!chrome.runtime?.id) return false;
+        return window.GeminiNexusContentReady === true && Boolean(chrome.runtime?.id);
     } catch {
         return false;
     }
-
-    return Boolean(window.GeminiNexusContentReady === true || window.GeminiMessageRouter);
 }
 
 function hasGeminiNexusWatermarkPageScript() {

@@ -5,73 +5,28 @@
         return;
     }
 
-    const nexusConfig = globalThis.GeminiNexusConfig || {};
-    const DEFAULT_SHORTCUTS = nexusConfig.DEFAULT_SHORTCUTS || {
-        quickAsk: 'Alt+Q',
-        openPanel: 'Alt+G',
-        summarizePage: 'Alt+Shift+G',
-        pageChat: 'Alt+Shift+Q',
-        browserControl: 'Ctrl+B',
-        ocrCapture: 'Alt+O',
-    };
-    const LEGACY_DEFAULT_SHORTCUTS = [
-        {
-            quickAsk: 'Ctrl+Q',
-            openPanel: 'Alt+G',
-            browserControl: 'Ctrl+B',
-            ocrCapture: 'Alt+O',
-        },
-        {
-            quickAsk: 'Ctrl+G',
-            openPanel: 'Alt+S',
-            browserControl: 'Ctrl+B',
-            ocrCapture: 'Alt+O',
-        },
-    ];
+    // shared/config/constants_global.js is listed before this file in the same
+    // manifest content_scripts entry, so the shortcut defaults and their
+    // migration live there rather than being re-declared here.
+    const nexusConfig = globalThis.GeminiNexusConfig;
     const MODIFIER_KEYS = ['ctrl', 'alt', 'shift', 'meta', 'command'];
 
-    function isDefaultShortcutValue(key, value) {
-        return (
-            value === DEFAULT_SHORTCUTS[key] ||
-            LEGACY_DEFAULT_SHORTCUTS.some((shortcuts) => value === shortcuts[key])
-        );
-    }
-
-    function normalizeDefaultShortcutValue(key, value) {
-        return isDefaultShortcutValue(key, value) ? DEFAULT_SHORTCUTS[key] : value;
+    function isShortcutObject(shortcuts) {
+        return shortcuts && typeof shortcuts === 'object' && !Array.isArray(shortcuts);
     }
 
     function normalizeShortcuts(shortcuts) {
-        if (typeof nexusConfig.normalizeShortcutDefaults === 'function') {
-            return nexusConfig.normalizeShortcutDefaults(shortcuts);
-        }
-
-        const stored =
-            shortcuts && typeof shortcuts === 'object' && !Array.isArray(shortcuts)
-                ? shortcuts
-                : {};
-        const usesOnlyDefaultValues = Object.keys(DEFAULT_SHORTCUTS).every((key) => {
-            if (!Object.prototype.hasOwnProperty.call(stored, key)) return true;
-            return isDefaultShortcutValue(key, stored[key]);
-        });
-        const migrated = { ...stored };
-
-        if (usesOnlyDefaultValues) {
-            Object.keys(DEFAULT_SHORTCUTS).forEach((key) => {
-                if (Object.prototype.hasOwnProperty.call(migrated, key)) {
-                    migrated[key] = normalizeDefaultShortcutValue(key, migrated[key]);
-                }
-            });
-        }
-
-        return { ...DEFAULT_SHORTCUTS, ...migrated };
+        return nexusConfig.normalizeShortcutDefaults(shortcuts);
     }
 
     function needsShortcutMigration(stored, normalized) {
-        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
-        return ['quickAsk', 'openPanel'].some(
-            (key) =>
-                Object.prototype.hasOwnProperty.call(stored, key) && stored[key] !== normalized[key]
+        if (!isShortcutObject(stored)) return false;
+        return (
+            Object.keys(normalized).some(
+                (key) =>
+                    Object.prototype.hasOwnProperty.call(stored, key) &&
+                    stored[key] !== normalized[key]
+            ) || !Object.prototype.hasOwnProperty.call(stored, 'snipCapture')
         );
     }
 
@@ -94,7 +49,14 @@
 
     function isEditableShortcutTarget(target) {
         if (!(target instanceof Element)) return false;
-        if (target.closest('[contenteditable=""], [contenteditable="true"]')) return true;
+        if (target.isContentEditable) return true;
+        if (
+            target.closest?.(
+                '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'
+            )
+        ) {
+            return true;
+        }
         const tagName = target.tagName.toLowerCase();
         return tagName === 'input' || tagName === 'textarea' || tagName === 'select';
     }
@@ -108,7 +70,23 @@
         return '';
     }
 
+    function isContextValid() {
+        if (window.GeminiNexusPageGuard?.isContextValid) {
+            return window.GeminiNexusPageGuard.isContextValid();
+        }
+        try {
+            if (typeof chrome === 'undefined' || !chrome.runtime) return true;
+            if ('id' in chrome.runtime && !chrome.runtime.id) {
+                return false;
+            }
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     function sendRuntimeMessage(message, onError = null) {
+        if (!isContextValid()) return;
         try {
             const result = chrome.runtime.sendMessage(message);
             result
@@ -178,15 +156,21 @@
 
         async refreshChromeCommandShortcuts() {
             try {
-                if (!chrome.commands?.getAll) return;
+                if (!isContextValid() || !chrome.commands?.getAll) return;
                 const commands = await chrome.commands.getAll();
-                const mapping = { quickAsk: null, openPanel: null, ocrCapture: null };
+                const mapping = {
+                    quickAsk: null,
+                    openPanel: null,
+                    ocrCapture: null,
+                    browserControl: null,
+                };
                 for (const command of commands) {
                     const shortcut = command.shortcut; // e.g. "Alt+Q"
                     if (!shortcut) continue;
                     if (command.name === 'quick-ask') mapping.quickAsk = shortcut;
                     else if (command.name === 'area-ocr') mapping.ocrCapture = shortcut;
                     else if (command.name === '_execute_action') mapping.openPanel = shortcut;
+                    else if (command.name === 'browser-control') mapping.browserControl = shortcut;
                 }
                 this.chromeCommandShortcuts = mapping;
             } catch (error) {
@@ -204,6 +188,10 @@
         }
 
         handleStorageChange(changes, area) {
+            if (!isContextValid()) {
+                this.destroy();
+                return;
+            }
             if (area === 'local' && changes.geminiShortcuts) {
                 this.appShortcuts = normalizeShortcuts(changes.geminiShortcuts.newValue);
                 persistShortcutMigration(changes.geminiShortcuts.newValue, this.appShortcuts);
@@ -218,7 +206,11 @@
         }
 
         handleKeydown(event) {
-            const isEditableTarget = isEditableShortcutTarget(event.target);
+            if (!isContextValid()) {
+                this.destroy();
+                return;
+            }
+            if (isEditableShortcutTarget(event.composedPath?.()[0] || event.target)) return;
 
             if (this.match(event, this.effectiveShortcut('quickAsk'))) {
                 event.preventDefault();
@@ -273,43 +265,42 @@
                 return;
             }
 
-            if (isEditableTarget) return;
+            if (this.match(event, this.effectiveShortcut('snipCapture'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                sendRuntimeMessage(
+                    {
+                        action: 'START_SNIP_FROM_SHORTCUT',
+                        mode: 'snip',
+                        source: 'local',
+                    },
+                    (message) =>
+                        this.toolbarController?.showExtensionError?.(
+                            message || 'Could not start screenshot capture'
+                        )
+                );
+                return;
+            }
 
             if (this.match(event, this.effectiveShortcut('openPanel'))) {
                 event.preventDefault();
                 event.stopPropagation();
-                Promise.resolve(chrome.runtime.sendMessage({ action: 'TOGGLE_SIDE_PANEL' }))
-                    .then((response) => {
-                        if (response?.status === 'error') {
-                            this.toolbarController?.showExtensionError?.(
-                                response.error || 'Could not open side panel'
-                            );
-                        }
-                    })
-                    .catch((error) => {
-                        this.toolbarController?.showExtensionError?.(
-                            error?.message || 'Could not open side panel'
-                        );
-                    });
+                sendRuntimeMessage({ action: 'TOGGLE_SIDE_PANEL' }, (error) => {
+                    this.toolbarController?.showExtensionError?.(
+                        error || 'Could not open side panel'
+                    );
+                });
                 return;
             }
 
             if (this.match(event, this.effectiveShortcut('browserControl'))) {
                 event.preventDefault();
                 event.stopPropagation();
-                Promise.resolve(chrome.runtime.sendMessage({ action: 'TOGGLE_SIDE_PANEL_CONTROL' }))
-                    .then((response) => {
-                        if (response?.status === 'error') {
-                            this.toolbarController?.showExtensionError?.(
-                                response.error || 'Could not start browser control'
-                            );
-                        }
-                    })
-                    .catch((error) => {
-                        this.toolbarController?.showExtensionError?.(
-                            error?.message || 'Could not start browser control'
-                        );
-                    });
+                sendRuntimeMessage({ action: 'TOGGLE_SIDE_PANEL_CONTROL' }, (error) => {
+                    this.toolbarController?.showExtensionError?.(
+                        error || 'Could not start browser control'
+                    );
+                });
                 return;
             }
         }
@@ -317,9 +308,21 @@
         match(event, shortcutString) {
             if (!shortcutString || typeof shortcutString !== 'string') return false;
             if (!event || typeof event.key !== 'string') return false;
-            if (event.isComposing) return false;
+            if (
+                event.defaultPrevented ||
+                event.repeat ||
+                event.isComposing ||
+                event.keyCode === 229 ||
+                event.which === 229 ||
+                event.key === 'Process'
+            )
+                return false;
 
-            const parts = shortcutString.split('+').map((part) => part.trim().toLowerCase());
+            // Older settings recorded a literal plus as '+' or e.g. 'Ctrl++'.
+            const parts = shortcutString
+                .replace(/(^|\+)\+$/, '$1plus')
+                .split('+')
+                .map((part) => part.trim().toLowerCase());
             const key = event.key.toLowerCase();
 
             const hasCtrl = parts.includes('ctrl');
@@ -336,7 +339,9 @@
             if (mainKeys.length !== 1) return false;
 
             const mainKey = mainKeys[0];
-            return key === mainKey || getCodeKey(event) === mainKey;
+            if (mainKey === 'space') return key === ' ' || event.code === 'Space';
+            if (mainKey === 'plus') return key === '+';
+            return !!mainKey && (key === mainKey || getCodeKey(event) === mainKey);
         }
     }
 

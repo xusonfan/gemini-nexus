@@ -59,7 +59,7 @@ export async function summarizePageForTab(tab) {
     await sendMessageWithContentRefresh(tab, { action: 'SUMMARIZE_PAGE' }, 'ok');
 }
 
-export async function startAreaOcrForTab(tab, imageManager) {
+export async function startAreaCaptureForTab(tab, imageManager, mode = 'ocr') {
     if (!isValidTab(tab)) return;
 
     // Hide floating toolbar before capturing so it doesn't appear in the screenshot.
@@ -71,7 +71,7 @@ export async function startAreaOcrForTab(tab, imageManager) {
 
     let capture = null;
     try {
-        capture = await imageManager.captureScreenshot(tab.windowId);
+        capture = await imageManager.captureScreenshot(tab);
     } catch (error) {
         await notifyTabError(tab, error?.message || CAPTURE_ERROR);
         return;
@@ -88,7 +88,7 @@ export async function startAreaOcrForTab(tab, imageManager) {
             {
                 action: 'START_SELECTION',
                 image: capture.base64,
-                mode: 'ocr',
+                mode,
                 source: 'local',
                 targetSidePanelTabId: null,
             },
@@ -97,4 +97,12 @@ export async function startAreaOcrForTab(tab, imageManager) {
     } catch (error) {
         await notifyTabError(tab, error?.message || CAPTURE_ERROR);
     }
+}
+
+export async function startAreaOcrForTab(tab, imageManager) {
+    return startAreaCaptureForTab(tab, imageManager, 'ocr');
+}
+
+export async function startAreaSnipForTab(tab, imageManager) {
+    return startAreaCaptureForTab(tab, imageManager, 'snip');
 }

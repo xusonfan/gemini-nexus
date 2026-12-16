@@ -1,8 +1,35 @@
 import { t } from '../core/i18n.js';
-import { copyToClipboard } from '../render/clipboard.js';
+import { copyWithFeedback } from '../render/copy_button.js';
 import { cleanupLiveArtifacts } from '../render/artifacts.js';
 import { TemplateIcons } from './templates/icons.js';
-import '../../shared/ui/copy_feedback.js';
+
+const HISTORY_LAYOUT_DELAY_MS = 50;
+
+function handleHistoryClick(event) {
+    const href = event.target.closest('a[href]')?.getAttribute('href');
+    if (href && /^https?:\/\//i.test(href)) {
+        event.preventDefault();
+        event.stopPropagation();
+        window.parent.postMessage({ action: 'OPEN_EXTERNAL_URL', payload: { url: href } }, '*');
+        return;
+    }
+
+    const copyButton = event.target.closest('.copy-code-btn');
+    if (!copyButton) return;
+    const block = copyButton.closest('.code-block-wrapper');
+    copyWithFeedback(copyButton, () => block?.querySelector('code')?.textContent);
+}
+
+function observeChangedRows(observer, changes) {
+    for (const { addedNodes, removedNodes } of changes) {
+        for (const row of removedNodes) {
+            if (row.nodeType === Node.ELEMENT_NODE) observer.unobserve(row);
+        }
+        for (const row of addedNodes) {
+            if (row.nodeType === Node.ELEMENT_NODE) observer.observe(row);
+        }
+    }
+}
 
 export class ChatController {
     constructor(elements) {
@@ -16,12 +43,12 @@ export class ChatController {
         this.footerEl = document.querySelector('.footer');
         this.shouldFollowBottom = true;
         this.streamingAnchorEl = null;
-        this.scrollFrame = null;
         this.isProgrammaticScroll = false;
-        this.exportPdfBtn = document.getElementById('export-pdf-btn');
+        this.lastScrollTop = 0;
+        this.scrollFrame = null;
+        this.scrollTimer = null;
         this.resizeObserver = null;
         this.footerResizeObserver = null;
-        this.observedResizeElements = new WeakSet();
         this.hasAttachments = false;
 
         this.initListeners();
@@ -37,42 +64,16 @@ export class ChatController {
             const trigger = event.target.closest('[data-empty-action]');
             if (!trigger) return;
             const action = trigger.getAttribute('data-empty-action');
-            if (action === 'page-context') {
-                const button = document.getElementById('page-context-btn');
-                if (button) {
-                    if (button.getAttribute('aria-pressed') !== 'true') button.click();
-                    else this.inputFn?.focus();
-                }
-            } else if (action === 'capture') {
-                const button = document.getElementById('capture-menu-btn');
-                // Open the Capture dropdown directly — tool_button_events handles toggleMenu
-                if (button) button.click();
-            } else if (action === 'browser-control') {
-                const button = document.getElementById('browser-control-btn');
-                if (button) {
-                    if (button.getAttribute('aria-pressed') !== 'true') button.click();
-                    else this.inputFn?.focus();
-                }
-            } else if (action === 'github-star') {
-                const browserButton = document.getElementById('browser-control-btn');
-                if (browserButton?.getAttribute('aria-pressed') !== 'true') browserButton?.click();
-                setTimeout(() => {
-                    if (!this.inputFn || !this.sendBtn) return;
-                    const isEn = (document.documentElement.lang || '')
-                        .toLowerCase()
-                        .startsWith('en');
-                    const prompt = isEn
-                        ? 'Please use browser control to open https://github.com/yeahhe365/Gemini-Nexus and click the Star button to star this project. If already starred, confirm the status.'
-                        : '请使用浏览器控制打开 https://github.com/yeahhe365/Gemini-Nexus 并点击 Star 按钮为本项目点 Star，如果已 Star 请确认状态。';
-                    this.inputFn.value = prompt;
-                    this.inputFn.dispatchEvent(new Event('input', { bubbles: true }));
-                    this.inputFn.style.height = 'auto';
-                    this.inputFn.style.height = `${this.inputFn.scrollHeight}px`;
-                    this.updateFooterOffset?.();
-                    this.syncSendEnabled?.();
-                    this.inputFn.focus();
-                    setTimeout(() => this.sendBtn?.click(), 120);
-                }, 450);
+            if (action === 'capture') {
+                // The document's outside-click listener would close the menu again.
+                event.stopPropagation();
+                document.getElementById('capture-menu-btn')?.click();
+            } else if (action === 'upload') {
+                document.getElementById('image-input')?.click();
+            } else if (action === 'page-context' || action === 'browser-control') {
+                const button = document.getElementById(`${action}-btn`);
+                if (button?.getAttribute('aria-pressed') === 'true') this.inputFn?.focus();
+                else button?.click();
             }
         });
     }
@@ -87,48 +88,12 @@ export class ChatController {
             });
         }
 
-        if (this.historyDiv) {
-            this.historyDiv.addEventListener('click', async (clickEvent) => {
-                const link = clickEvent.target.closest('a[href]');
-                if (link) {
-                    const href = link.getAttribute('href');
-                    if (href && /^https?:\/\//i.test(href)) {
-                        clickEvent.preventDefault();
-                        clickEvent.stopPropagation();
-                        window.parent.postMessage(
-                            {
-                                action: 'OPEN_EXTERNAL_URL',
-                                payload: { url: href },
-                            },
-                            '*'
-                        );
-                        return;
-                    }
-                }
-
-                const copyCodeButton = clickEvent.target.closest('.copy-code-btn');
-                if (!copyCodeButton) return;
-
-                const codeBlockWrapper = copyCodeButton.closest('.code-block-wrapper');
-                const codeElement = codeBlockWrapper.querySelector('code');
-                if (!codeElement) return;
-
-                try {
-                    await copyToClipboard(codeElement.textContent);
-
-                    globalThis.GeminiCopyFeedback.showCopied(copyCodeButton, t('copied'));
-                } catch (error) {
-                    console.error('Failed to copy code', error);
-                }
-            });
-        }
-
-        if (this.historyDiv) {
-            this.historyDiv.addEventListener('scroll', () => this.handleHistoryScroll(), {
-                passive: true,
-            });
-            this.initScrollObservers();
-        }
+        if (!this.historyDiv) return;
+        this.historyDiv.addEventListener('click', handleHistoryClick);
+        this.historyDiv.addEventListener('scroll', () => this.handleHistoryScroll(), {
+            passive: true,
+        });
+        this.initScrollObservers();
     }
 
     initFooterOffsetSync() {
@@ -157,12 +122,21 @@ export class ChatController {
     }
 
     clear() {
-        // Release Live Artifact listeners/iframes first: blanking innerHTML
-        // alone would orphan them.
-        if (this.historyDiv) {
-            cleanupLiveArtifacts(this.historyDiv);
-            this.historyDiv.innerHTML = '';
+        if (!this.historyDiv) return;
+        clearTimeout(this.scrollTimer);
+        if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
+        this.scrollFrame = null;
+        this.clearStreamingAnchor();
+        this.isProgrammaticScroll = false;
+        this.shouldFollowBottom = true;
+        this.lastScrollTop = 0;
+        // A switch can leave an open editor or thinking timer behind. Clean all
+        // preview listeners in one pass, including previews outside message rows.
+        for (const row of this.historyDiv.children) {
+            row.__messageController?.dispose?.({ cleanupArtifacts: false });
         }
+        cleanupLiveArtifacts(this.historyDiv);
+        this.historyDiv.replaceChildren();
     }
 
     isNearBottom(threshold = 120) {
@@ -193,38 +167,31 @@ export class ChatController {
         const isNearBottom = this.isNearBottom();
         if (isNearBottom !== null) {
             this.shouldFollowBottom = isNearBottom;
+            this.lastScrollTop = this.historyDiv.scrollTop;
         }
     }
 
     initScrollObservers() {
         if (!this.historyDiv) return;
 
-        if (typeof MutationObserver !== 'undefined') {
-            const mutationObserver = new MutationObserver(() => {
-                this.observeScrollableChildren();
-                this.followStreamingContent();
-            });
-            mutationObserver.observe(this.historyDiv, {
-                childList: true,
-                subtree: true,
-                characterData: true,
-            });
-        }
-
         if (typeof ResizeObserver !== 'undefined') {
             this.resizeObserver = new ResizeObserver(() => this.followStreamingContent());
             this.resizeObserver.observe(this.historyDiv);
-            this.observeScrollableChildren();
+            for (const row of this.historyDiv.children) this.resizeObserver.observe(row);
         }
-    }
 
-    observeScrollableChildren() {
-        if (!this.resizeObserver || !this.historyDiv) return;
-
-        Array.from(this.historyDiv.children).forEach((child) => {
-            if (this.observedResizeElements.has(child)) return;
-            this.observedResizeElements.add(child);
-            this.resizeObserver.observe(child);
+        if (typeof MutationObserver === 'undefined') return;
+        // Row resizes cover streamed text and image loads. Only watch the
+        // entire subtree when the browser lacks ResizeObserver.
+        const watchSubtree = !this.resizeObserver;
+        const observer = new MutationObserver((changes) => {
+            if (this.resizeObserver) observeChangedRows(this.resizeObserver, changes);
+            if (this.historyDiv.childElementCount) this.followStreamingContent();
+        });
+        observer.observe(this.historyDiv, {
+            childList: true,
+            subtree: watchSubtree,
+            characterData: watchSubtree,
         });
     }
 
@@ -233,9 +200,8 @@ export class ChatController {
         try {
             run();
         } finally {
-            // Instant scrolls fire the scroll event synchronously inside
-            // scrollTo; smooth ones may land later — clear on the next frame
-            // so a trailing scroll event still sees the flag.
+            // 记录浏览器实际滚动位置，避免将程序定位误判为用户上翻。
+            this.lastScrollTop = this.historyDiv.scrollTop;
             window.requestAnimationFrame(() => {
                 this.isProgrammaticScroll = false;
             });
@@ -243,32 +209,27 @@ export class ChatController {
     }
 
     scheduleBottomScroll(behavior = 'instant') {
-        if (!this.historyDiv) return;
-        if (this.scrollFrame !== null) return;
-
-        this.scrollFrame = window.requestAnimationFrame(() => {
-            this.scrollFrame = null;
-            if (!this.historyDiv) return;
-            this.withProgrammaticScroll(() => {
-                this.historyDiv.scrollTo({
-                    top: this.historyDiv.scrollHeight,
-                    behavior,
-                });
-            });
-        });
+        this.#scheduleScroll(null, behavior);
     }
 
-    scheduleMessageStartScroll(messageEl, behavior = 'instant') {
-        if (!this.historyDiv || !messageEl) return;
-        if (this.scrollFrame !== null) return;
-
+    #scheduleScroll(messageEl, behavior) {
+        if (!this.historyDiv || this.scrollFrame !== null) return;
         this.scrollFrame = window.requestAnimationFrame(() => {
             this.scrollFrame = null;
-            if (!this.historyDiv || !messageEl) return;
-            const top = Math.max(0, messageEl.offsetTop - 20);
-            this.withProgrammaticScroll(() => {
-                this.historyDiv.scrollTo({ top, behavior });
-            });
+            const history = this.historyDiv;
+            if (!history || !this.shouldFollowBottom) return;
+            if (messageEl && !history.contains(messageEl)) return;
+            const top = messageEl ? Math.max(0, messageEl.offsetTop - 20) : history.scrollHeight;
+            // Chrome 可能在下一帧才通知滚动，先检查读者是否已经向上翻页。
+            if (
+                history.scrollTop < this.lastScrollTop &&
+                history.scrollTop !== top &&
+                !this.isNearBottom()
+            ) {
+                this.shouldFollowBottom = false;
+                return;
+            }
+            this.withProgrammaticScroll(() => history.scrollTo({ top, behavior }));
         });
     }
 
@@ -282,66 +243,63 @@ export class ChatController {
 
     followStreamingContent() {
         if (!this.shouldFollowBottom) return;
-        if (this.streamingAnchorEl) {
-            this.scheduleMessageStartScroll(this.streamingAnchorEl, 'instant');
-            return;
-        }
-        // Prefer the last message start over the absolute bottom so finishing
-        // a stream does not jump to the end and then back to the answer top.
-        const lastMsg = this.historyDiv?.lastElementChild;
-        if (lastMsg) {
-            this.scheduleMessageStartScroll(lastMsg, 'instant');
-            return;
-        }
-        this.scheduleBottomScroll('instant');
+        // 收尾时锚点已释放，仍优先停在末条消息开头。
+        const target = this.streamingAnchorEl || this.historyDiv?.lastElementChild;
+        this.#scheduleScroll(target, 'instant');
+    }
+
+    // History restoration and explicit navigation share a single pending scroll.
+    // A later request supersedes it, and clear() cancels it on session changes.
+    #scheduleHistoryScroll(scroll) {
+        clearTimeout(this.scrollTimer);
+        this.scrollTimer = setTimeout(scroll, HISTORY_LAYOUT_DELAY_MS);
     }
 
     restoreScrollState(state) {
         if (!this.historyDiv || !state) return;
-
-        setTimeout(() => {
-            if (state.isNearBottom) {
-                this.shouldFollowBottom = true;
+        this.shouldFollowBottom = state.isNearBottom;
+        this.#scheduleHistoryScroll(() => {
+            this.shouldFollowBottom = Boolean(state.isNearBottom);
+            if (this.shouldFollowBottom) {
                 this.scheduleBottomScroll('instant');
                 return;
             }
-
-            this.shouldFollowBottom = false;
             const maxScrollTop = Math.max(
                 0,
                 this.historyDiv.scrollHeight - this.historyDiv.clientHeight
             );
             this.historyDiv.scrollTop = Math.min(state.scrollTop, maxScrollTop);
-        }, 50);
+        });
     }
 
     scrollToBottom(options = {}) {
-        if (this.historyDiv) {
-            setTimeout(() => {
-                if (options.mode === 'bottom') {
-                    this.shouldFollowBottom = true;
-                    this.scheduleBottomScroll('instant');
-                    return;
-                }
-
-                // Scroll to the start of the last message to ensure visibility from the beginning
-                const lastMsg = this.historyDiv.lastElementChild;
-                if (lastMsg) {
-                    this.scheduleMessageStartScroll(lastMsg, 'smooth');
-                } else {
-                    this.withProgrammaticScroll(() => {
-                        this.historyDiv.scrollTop = this.historyDiv.scrollHeight;
-                    });
-                }
-            }, 50);
-        }
+        if (!this.historyDiv) return;
+        this.#scheduleHistoryScroll(() => {
+            if (options.mode === 'bottom') {
+                this.shouldFollowBottom = true;
+                this.scheduleBottomScroll('instant');
+                return;
+            }
+            // Default to the start of the latest reply, even if it fills several screens.
+            const lastMessage = this.historyDiv.lastElementChild;
+            if (!lastMessage) {
+                this.historyDiv.scrollTop = this.historyDiv.scrollHeight;
+                return;
+            }
+            this.historyDiv.scrollTo({ top: lastMessage.offsetTop - 20, behavior: 'smooth' });
+        });
     }
 
     scrollToMessageStart(messageEl, force = false) {
         if (!this.historyDiv || !messageEl) return;
-        if (!force && !this.shouldFollowBottom) return;
-        // Instant: avoid smooth animations fighting the stream follow loop.
-        this.scheduleMessageStartScroll(messageEl, 'instant');
+        if (force) {
+            // 首个流式气泡替换之前排队的滚动，后续增量尊重手动翻页。
+            if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
+            this.scrollFrame = null;
+            this.shouldFollowBottom = true;
+            this.lastScrollTop = this.historyDiv.scrollTop;
+        }
+        if (this.shouldFollowBottom) this.#scheduleScroll(messageEl, 'instant');
     }
 
     exportToPDF() {
@@ -374,7 +332,10 @@ export class ChatController {
             this.inputFn.value = '';
             this.inputFn.style.height = 'auto';
             this.updateFooterOffset();
-            this.inputFn.focus();
+            // Chrome blocks focus in a sandbox until the user interacts with it.
+            if (window.parent === window || navigator.userActivation?.hasBeenActive !== false) {
+                this.inputFn.focus();
+            }
         }
         this.syncSendEnabled();
     }
@@ -423,26 +384,16 @@ export class ChatController {
     }
 
     setLoading(isLoading) {
-        if (isLoading) {
-            this.updateStatus(''); // Clear status text, only show spinner
-            if (this.statusDiv) this.statusDiv.classList.add('thinking');
+        this.updateStatus('');
+        this.statusDiv?.classList.toggle('thinking', isLoading);
+        if (!this.sendBtn) return;
 
-            if (this.sendBtn) {
-                this.sendBtn.innerHTML = TemplateIcons.STOP;
-                this.sendBtn.title = t('stopGenerating');
-                this.sendBtn.classList.add('generating');
-                this.sendBtn.disabled = false;
-            }
-        } else {
-            this.updateStatus('');
-            if (this.statusDiv) this.statusDiv.classList.remove('thinking');
-
-            if (this.sendBtn) {
-                this.sendBtn.innerHTML = TemplateIcons.SEND;
-                this.sendBtn.title = t('sendMessage');
-                this.sendBtn.classList.remove('generating');
-            }
-            this.syncSendEnabled();
-        }
+        const titleKey = isLoading ? 'stopGenerating' : 'sendMessageTooltip';
+        this.sendBtn.innerHTML = isLoading ? TemplateIcons.STOP : TemplateIcons.SEND;
+        this.sendBtn.dataset.i18nTitle = titleKey;
+        this.sendBtn.title = isLoading ? t('stopGenerating') : t('sendMessageTooltip');
+        this.sendBtn.setAttribute('aria-label', this.sendBtn.title);
+        this.sendBtn.classList.toggle('generating', isLoading);
+        this.syncSendEnabled();
     }
 }

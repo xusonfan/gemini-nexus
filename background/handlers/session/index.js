@@ -7,51 +7,45 @@ export class SessionMessageHandler {
     constructor(sessionManager, imageHandler, controlManager, mcpManager) {
         this.sessionManager = sessionManager;
         this.promptHandler = new PromptHandler(sessionManager, controlManager, mcpManager);
-        this.quickAskHandler = new QuickAskHandler(sessionManager, imageHandler, this.promptHandler);
+        this.quickAskHandler = new QuickAskHandler(
+            sessionManager,
+            imageHandler,
+            this.promptHandler
+        );
         this.contextHandler = new ContextHandler(sessionManager);
         this.ttsHandler = new TtsHandler(sessionManager);
     }
 
     handle(request, sender, sendResponse) {
-        // --- PROMPT EXECUTION ---
         if (request.action === 'SEND_PROMPT') {
-            return this.promptHandler.handle(request, sendResponse);
+            const ownerTabId = request.hostIsTab === true ? sender?.tab?.id : undefined;
+            return this.promptHandler.handle(request, sendResponse, ownerTabId, sender?.documentId);
         }
 
-        // --- QUICK ASK (CONTENT SCRIPT) ---
-        if (request.action === 'QUICK_ASK') {
-            this.quickAskHandler.trackActiveTab(sender);
-            this.quickAskHandler.handleQuickAsk(request, sender).finally(() => {
-                this.quickAskHandler.clearActiveTab(sender);
-                sendResponse({ status: 'completed' });
-            });
+        if (request.action === 'QUICK_ASK' || request.action === 'QUICK_ASK_IMAGE') {
+            const run =
+                request.action === 'QUICK_ASK_IMAGE'
+                    ? this.quickAskHandler.handleQuickAskImage(request, sender)
+                    : this.quickAskHandler.handleQuickAsk(request, sender);
+            run.finally(() => sendResponse({ status: 'completed' }));
             return true;
         }
 
-        // --- QUICK ASK IMAGE ---
-        if (request.action === 'QUICK_ASK_IMAGE') {
-            this.quickAskHandler.trackActiveTab(sender);
-            this.quickAskHandler.handleQuickAskImage(request, sender).finally(() => {
-                this.quickAskHandler.clearActiveTab(sender);
-                sendResponse({ status: 'completed' });
-            });
-            return true;
+        if (request.action === 'CANCEL_QUICK_ASK') {
+            const cancelled = this.quickAskHandler.cancelToolbar(
+                sender?.tab?.id,
+                request.requestId
+            );
+            sendResponse({ status: cancelled ? 'cancelled' : 'no_active_request' });
+            return false;
         }
 
         if (this.ttsHandler.handle(request, sendResponse)) {
             return true;
         }
 
-        // --- CONTROL ---
         if (request.action === 'CANCEL_PROMPT') {
-            const tabId = sender?.tab?.id;
-            let cancelled = false;
-            if (Number.isInteger(tabId) && tabId > 0) {
-                cancelled = this.sessionManager.cancelCurrentRequest(`quickAsk:${tabId}`);
-            } else {
-                cancelled = this.sessionManager.cancelCurrentRequest('prompt');
-                this.promptHandler.cancel();
-            }
+            const cancelled = this.cancelSidePanelRun(request.requestId, sender?.documentId);
             sendResponse({ status: cancelled ? 'cancelled' : 'no_active_request' });
             return false;
         }
@@ -63,7 +57,6 @@ export class SessionMessageHandler {
             return true;
         }
 
-        // --- CONTEXT ---
         if (request.action === 'SET_CONTEXT') {
             return this.contextHandler.handleSetContext(request, sendResponse);
         }
@@ -75,20 +68,19 @@ export class SessionMessageHandler {
         return false;
     }
 
-    // Called when the side panel is closed mid-stream. Aborts the upstream
-    // provider fetch so tokens/quota are not wasted streaming into a closed
-    // panel, and stops the prompt loop. (Side-panel SEND_PROMPT runs are not
-    // tied to a content-script tab, so tab-close does not cover them.)
-    cancelSidePanelRun() {
-        this.sessionManager.cancelCurrentRequest('prompt');
-        this.promptHandler.cancel();
+    // A global panel can switch webpage tabs without changing documents. A
+    // delayed pagehide from a different window or a reload must not stop it.
+    cancelSidePanelRun(requestId, panelDocumentId) {
+        const run = this.promptHandler.activeRun;
+        if (run?.panelDocumentId && run.panelDocumentId !== panelDocumentId) return false;
+        if (requestId && requestId !== run?.id) return false;
+        if (run) return this.promptHandler.cancel();
+        return !requestId && !panelDocumentId && this.sessionManager.cancelCurrentRequest('prompt');
     }
 
     // Called when a content-script tab is closed mid-quick-ask. Aborts the
     // upstream fetch for that run so it does not stream into a dead tab.
     cancelQuickAskForTab(tabId) {
-        if (this.quickAskHandler.isActiveTab(tabId)) {
-            this.sessionManager.cancelCurrentRequest(`quickAsk:${tabId}`);
-        }
+        this.quickAskHandler.cancelTab(tabId);
     }
 }

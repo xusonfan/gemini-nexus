@@ -59,6 +59,15 @@ describe('manifest content scripts', () => {
         });
     });
 
+    it('declares a browser-level shortcut for browser control', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+
+        expect(manifest.commands['browser-control'].suggested_key).toEqual({
+            default: 'Alt+Shift+B',
+            mac: 'Alt+Shift+B',
+        });
+    });
+
     it('uses Chromium-compatible macOS command modifiers', async () => {
         const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
         const macShortcuts = Object.values(manifest.commands).flatMap((command) =>
@@ -67,6 +76,7 @@ describe('manifest content scripts', () => {
 
         expect(macShortcuts).not.toContain('Option+Q');
         expect(macShortcuts).not.toContain('Option+O');
+        expect(macShortcuts).not.toContain('Option+B');
     });
 
     it('uses explicit icon assets for each manifest icon size', async () => {
@@ -84,6 +94,18 @@ describe('manifest content scripts', () => {
             48: 'assets/icons/icon-48.png',
             128: 'assets/icons/icon-128.png',
         });
+    });
+
+    it('ships the small product mark for page tools and correctly sized toolbar PNGs', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+        const resources = manifest.web_accessible_resources.flatMap((entry) => entry.resources);
+        expect(resources).toContain('assets/icons/nexus.svg');
+        for (const [size, file] of Object.entries(manifest.icons)) {
+            const png = await readFile(file);
+            expect(png.toString('ascii', 1, 4)).toBe('PNG');
+            expect(png.readUInt32BE(16)).toBe(Number(size));
+            expect(png.readUInt32BE(20)).toBe(Number(size));
+        }
     });
 
     it('requests the downloads permission for browser-control download observation', async () => {

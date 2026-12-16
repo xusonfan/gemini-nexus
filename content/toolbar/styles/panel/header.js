@@ -1,8 +1,6 @@
 (function () {
     window.GeminiStyles = window.GeminiStyles || {};
     window.GeminiStyles.PanelHeader = `
-        /* --- Standard Header Styles --- */
-
         .ask-header {
             display: flex;
             justify-content: space-between;

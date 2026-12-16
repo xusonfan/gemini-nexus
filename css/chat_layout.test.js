@@ -74,21 +74,20 @@ describe('empty state styling', () => {
 
         // The old ::before dot carried no meaning; icons live in markup now.
         expect(chatCss).not.toMatch(/\.chat-empty-tip::before/);
-        expect(chatCss).not.toMatch(/\.chat-empty-tip-star::before/);
         expect(chatCss).toMatch(/\.chat-empty-tip-icon\s*{[^}]*flex:\s*0 0 auto/s);
-        expect(chatCss).toMatch(
-            /\.chat-empty-tip-icon\.chat-empty-tip-icon-star\s*{[^}]*--accent-gold/s
-        );
+        expect(chatCss).toContain('.nexus-landscape');
     });
 
-    it('keeps the star tip note inline so all four rows stay 44px', async () => {
+    it('keeps quick actions accessible in short panels and switches the page shortcut with context', async () => {
         const chatCss = await readCss('chat.css');
-
-        // The note flows after the main copy one size step down; a block-level
-        // note pushed the star row to 55px and broke the four-row rhythm.
-        const subRule = chatCss.match(/\.chat-empty-tip-sub\s*{([^}]*)}/s)?.[1] || '';
-        expect(subRule).toMatch(/display:\s*inline/);
-        expect(subRule).toMatch(/font-size:\s*12px/);
+        expect(chatCss).toMatch(/#chat-history:empty \+ \.chat-empty\s*{[^}]*overflow-y:\s*auto/s);
+        expect(chatCss).toContain(
+            "body:not(.has-page-context) .chat-empty-tips li:has([data-empty-action='page-context'])"
+        );
+        expect(chatCss).toContain(
+            "body.has-page-context .chat-empty-tips li:has([data-empty-action='upload'])"
+        );
+        expect(chatCss).toMatch(/\.chat-empty-tip-detail\s*{[^}]*font-size:\s*12px/);
     });
 
     it('unifies focus rings with the two-layer app language', async () => {
@@ -232,6 +231,12 @@ describe('chat message layout styles', () => {
         expect(markdownCss).toMatch(/\.live-artifact-body-error\s*{[^}]*min-height:\s*72px/s);
         expect(markdownCss).toMatch(/\.live-artifact-error\s*{[^}]*overflow-wrap:\s*anywhere/s);
         expect(markdownCss).toMatch(/\.live-artifact-error\s*{[^}]*white-space:\s*pre-wrap/s);
+        expect(markdownCss).toMatch(
+            /\[data-theme=['"]dark['"]\]\s+\.live-artifact-body\s*{[^}]*background:\s*var\(--code-bg\)/s
+        );
+        expect(markdownCss).toMatch(
+            /\[data-theme=['"]dark['"]\]\s+\.live-artifact-body-loading,\s*\[data-theme=['"]dark['"]\]\s+\.live-artifact-error\s*{[^}]*color:\s*var\(--text-secondary\)/s
+        );
     });
 });
 

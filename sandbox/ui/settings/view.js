@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_SELECTION_TOOLS } from '../../../shared/settings/selection_tools.js';
 import { ConnectionSection } from './sections/connection.js';
 import { GeneralSection } from './sections/general.js';
 import { AppearanceSection } from './sections/appearance.js';
@@ -6,44 +7,19 @@ import { DataManagementSection } from './sections/data_management.js';
 import { AboutSection } from './sections/about.js';
 import { DOM_IDS } from './constants.js';
 import { getSettingsElement } from './dom.js';
+import { isImeEvent } from '../../core/input_helpers.js';
 import { t } from '../../core/i18n.js';
 
 export class SettingsView {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this._escapeKeyHandler = null;
         this._saveFeedbackTimer = null;
-
         this.connection = new ConnectionSection();
-
-        this.general = new GeneralSection({
-            onTextSelectionChange: (value) => this.fire('onTextSelectionChange', value),
-            onImageToolsChange: (value) => this.fire('onImageToolsChange', value),
-            onExplainPageContextChange: (value) => this.fire('onExplainPageContextChange', value),
-            onSidebarBehaviorChange: (value) => this.fire('onSidebarBehaviorChange', value),
-            onSidePanelScopeChange: (value) => this.fire('onSidePanelScopeChange', value),
-        });
-
-        this.appearance = new AppearanceSection({
-            onThemeChange: (value) => this.fire('onThemeChange', value),
-            onLanguageChange: (value) => this.fire('onLanguageChange', value),
-            onOpacityChange: (value) => this.fire('onOpacityChange', value),
-            onToolbarTextChange: (value) => this.fire('onToolbarTextChange', value),
-            onBubbleChange: (value) => this.fire('onBubbleChange', value),
-            onBubbleClickActionChange: (value) => this.fire('onBubbleClickActionChange', value),
-        });
-
+        this.general = new GeneralSection(this.callbacks);
+        this.appearance = new AppearanceSection(this.callbacks);
         this.shortcuts = new ShortcutsSection();
-
-        this.dataManagement = new DataManagementSection({
-            onDownloadLogs: () => this.fire('onDownloadLogs'),
-            onExportHistory: () => this.fire('onExportHistory'),
-            onImportHistory: (payload) => this.fire('onImportHistory', payload),
-            onExportSettings: () => this.fire('onExportSettings'),
-            onImportSettings: (payload) => this.fire('onImportSettings', payload),
-        });
-
+        this.dataManagement = new DataManagementSection(this.callbacks);
         this.about = new AboutSection();
 
         this.queryElements();
@@ -63,150 +39,184 @@ export class SettingsView {
     bindEvents() {
         const { modal, btnClose, btnSave, btnReset } = this.elements;
 
-        if (btnClose) btnClose.addEventListener('click', () => this.close());
-        if (modal) {
-            modal.addEventListener('click', (clickEvent) => {
-                if (clickEvent.target === modal) this.close();
-            });
-        }
+        btnClose?.addEventListener('click', () => this.close());
+        modal?.addEventListener('click', (event) => {
+            if (event.target === modal) this.close();
+        });
+        btnSave?.addEventListener('click', () => this.handleSave());
+        btnReset?.addEventListener('click', () => this.callbacks.onReset?.());
+        this.bindTabs(modal);
+    }
 
-        if (btnSave) btnSave.addEventListener('click', () => this.handleSave());
-        if (btnReset) btnReset.addEventListener('click', () => this.handleReset());
+    bindTabs(modal) {
+        const tablist = modal?.querySelector('.settings-tabs');
+        if (!tablist) return;
 
-        const tabs = document.querySelectorAll('.settings-tab');
-        const sections = document.querySelectorAll('.settings-section');
-        const tabTitle = getSettingsElement('settings-tab-title');
+        const tabs = [...tablist.querySelectorAll('.settings-tab')];
+        const sections = modal.querySelectorAll('.settings-section');
+        const tabTitle = getSettingsElement(DOM_IDS.TAB_TITLE);
+        const settingsBody = modal.querySelector('.settings-body');
+        const compactLayout = window.matchMedia('(max-width: 720px)');
+        const updateOrientation = () => {
+            tablist.setAttribute(
+                'aria-orientation',
+                compactLayout.matches ? 'horizontal' : 'vertical'
+            );
+        };
+        updateOrientation();
+        compactLayout.addEventListener('change', updateOrientation);
 
-        tabs.forEach((tab) => {
-            const activateTab = () => {
-                const targetTab = tab.getAttribute('data-tab');
+        const activateTab = (tab) => {
+            for (const item of tabs) {
+                const selected = item === tab;
+                item.classList.toggle('active', selected);
+                item.setAttribute('aria-selected', String(selected));
+                item.tabIndex = selected ? 0 : -1;
+            }
+            for (const section of sections) {
+                section.classList.toggle('active', section.dataset.section === tab.dataset.tab);
+            }
+            const label = tab.querySelector('.tab-label');
+            if (tabTitle && label) {
+                tabTitle.textContent = label.textContent;
+                tabTitle.dataset.i18n = label.dataset.i18n;
+            }
+            if (settingsBody) settingsBody.scrollTop = 0;
+        };
 
-                tabs.forEach((settingsTab) => {
-                    settingsTab.classList.remove('active');
-                    settingsTab.setAttribute('aria-selected', 'false');
-                });
-                sections.forEach((settingsSection) => settingsSection.classList.remove('active'));
-
-                tab.classList.add('active');
-                tab.setAttribute('aria-selected', 'true');
-                const activeSection = document.querySelector(
-                    `.settings-section[data-section="${targetTab}"]`
-                );
-                if (activeSection) activeSection.classList.add('active');
-
-                if (tabTitle) {
-                    const labelSpan = tab.querySelector('.tab-label');
-                    if (labelSpan) {
-                        tabTitle.textContent = labelSpan.textContent;
-                        const i18nKey = labelSpan.getAttribute('data-i18n');
-                        if (i18nKey) {
-                            tabTitle.setAttribute('data-i18n', i18nKey);
-                        } else {
-                            tabTitle.removeAttribute('data-i18n');
-                        }
-                    }
-                }
-            };
-
-            tab.addEventListener('click', activateTab);
-            tab.addEventListener('keydown', (keyEvent) => {
-                if (keyEvent.key !== 'Enter' && keyEvent.key !== ' ') return;
-                keyEvent.preventDefault();
-                activateTab();
+        tabs.forEach((tab, index) => {
+            tab.addEventListener('click', () => activateTab(tab));
+            tab.addEventListener('keydown', (event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                const previous = compactLayout.matches ? 'ArrowLeft' : 'ArrowUp';
+                const next = compactLayout.matches ? 'ArrowRight' : 'ArrowDown';
+                let target;
+                if (event.key === previous) target = tabs[(index + tabs.length - 1) % tabs.length];
+                else if (event.key === next) target = tabs[(index + 1) % tabs.length];
+                else if (event.key === 'Home') target = tabs[0];
+                else if (event.key === 'End') target = tabs.at(-1);
+                else return;
+                event.preventDefault();
+                activateTab(target);
+                target.focus();
             });
         });
     }
 
-    handleSave() {
+    async handleSave() {
+        if (this.elements.btnSave?.disabled) return;
         const settingsData = this.getFormData();
-
-        this.fire('onSave', settingsData);
-        this.showSaveFeedback();
-    }
-
-    showSaveFeedback() {
-        const { btnSave, saveStatus } = this.elements;
-
-        if (this._saveFeedbackTimer) {
-            clearTimeout(this._saveFeedbackTimer);
-            this._saveFeedbackTimer = null;
+        if (!settingsData) {
+            getSettingsElement('settings-tab-connection')?.click();
+            this.connection.elements.mcpHeaders?.focus();
+            return;
         }
 
+        // Concurrent additions can exceed the limit even with the Add button disabled.
+        if (settingsData.customSelectionTools.length > MAX_CUSTOM_SELECTION_TOOLS) {
+            getSettingsElement('settings-tab-general')?.click();
+            this.general.elements.customSelectionToolsList?.lastElementChild
+                ?.querySelector('.custom-selection-tool-name')
+                ?.focus();
+            this.showSaveFeedback(false, t('selectionToolLimit'));
+            return;
+        }
+        this.clearSaveFeedback();
+        this.setSaving(true);
+        const save = this.callbacks.onSave(settingsData);
+        this.activeSave = save;
+        const saved = await save.catch(() => false);
+        if (this.activeSave !== save) return;
+        this.activeSave = null;
+        this.setSaving(false);
+        this.showSaveFeedback(saved);
+    }
+
+    setSaving(saving) {
+        const { btnSave, btnReset, modal } = this.elements;
+        if (btnSave) btnSave.disabled = saving;
+        if (btnReset) btnReset.disabled = saving;
+        const body = modal?.querySelector('.settings-body');
+        if (body) body.inert = saving;
+    }
+
+    showSaveFeedback(saved = true, message) {
+        const { btnSave, saveStatus } = this.elements;
+
+        this.clearSaveFeedback();
+
         if (btnSave) {
-            btnSave.classList.add('is-saved');
-            btnSave.disabled = true;
+            btnSave.classList.add(saved ? 'is-saved' : 'is-failed');
+            btnSave.disabled = saved;
         }
 
         if (saveStatus) {
-            saveStatus.textContent = t('settingsSaved');
+            saveStatus.textContent =
+                message || (saved ? t('settingsSaved') : t('settingsSaveFailed'));
             saveStatus.hidden = false;
-            saveStatus.classList.add('is-visible');
         }
 
-        this._saveFeedbackTimer = setTimeout(() => {
-            if (btnSave) {
-                btnSave.classList.remove('is-saved');
-                btnSave.disabled = false;
-            }
-            if (saveStatus) {
-                saveStatus.classList.remove('is-visible');
-                saveStatus.hidden = true;
-                saveStatus.textContent = '';
-            }
-            this._saveFeedbackTimer = null;
-        }, 1800);
+        this._saveFeedbackTimer = setTimeout(() => this.clearSaveFeedback(), saved ? 1800 : 5000);
+    }
+
+    clearSaveFeedback() {
+        const { btnSave, saveStatus } = this.elements;
+        clearTimeout(this._saveFeedbackTimer);
+        this._saveFeedbackTimer = null;
+        if (btnSave) {
+            btnSave.classList.remove('is-saved', 'is-failed');
+            btnSave.disabled = false;
+        }
+        if (saveStatus) {
+            saveStatus.hidden = true;
+            saveStatus.textContent = '';
+        }
     }
 
     getFormData() {
         const shortcutsData = this.shortcuts.getData();
         const connectionData = this.connection.getData();
-        const generalData = this.general.getData();
-
-        return {
-            shortcuts: shortcutsData,
-            connection: connectionData,
-            textSelection: generalData.textSelection,
-            textSelectionBlacklist: generalData.textSelectionBlacklist,
-            customSelectionTools: generalData.customSelectionTools,
-            imageTools: generalData.imageTools,
-            accountIndices: generalData.accountIndices,
-            sidebarBehavior: generalData.sidebarBehavior,
-            sidePanelScope: generalData.sidePanelScope,
-            contextMode: generalData.contextMode,
-            contextRecentTurns: generalData.contextRecentTurns,
-            explainPageContext: generalData.explainPageContext,
-        };
-    }
-
-    handleReset() {
-        this.fire('onReset');
+        if (!connectionData) return null;
+        return { shortcuts: shortcutsData, connection: connectionData, ...this.general.getData() };
     }
 
     open() {
-        if (this.elements.modal) {
-            this.elements.modal.classList.add('visible');
-
-            const firstTab = document.querySelector('.settings-tab[data-tab="connection"]');
-            if (firstTab) firstTab.click();
-
-            if (!this._escapeKeyHandler) {
-                this._escapeKeyHandler = (keyEvent) => {
-                    if (
-                        keyEvent.key === 'Escape' &&
-                        this.elements.modal &&
-                        this.elements.modal.classList.contains('visible')
-                    ) {
-                        this.close();
-                    }
-                };
-                document.addEventListener('keydown', this._escapeKeyHandler);
-            }
-
-            this.fire('onOpen');
+        const { modal } = this.elements;
+        if (!modal) return;
+        if (!modal.classList.contains('visible')) {
+            this.returnFocus = document.activeElement;
+            this.background = [...modal.parentElement.children].filter(
+                (element) => element !== modal && !element.inert && element instanceof HTMLElement
+            );
+            for (const element of this.background) element.inert = true;
         }
+        modal.classList.add('visible');
+
+        const firstTab = document.querySelector('.settings-tab[data-tab="connection"]');
+        if (firstTab) firstTab.click();
+
+        if (!this._escapeKeyHandler) {
+            this._escapeKeyHandler = (keyEvent) => {
+                if (
+                    keyEvent.key === 'Escape' &&
+                    !isImeEvent(keyEvent) &&
+                    !keyEvent.defaultPrevented &&
+                    this.elements.modal &&
+                    this.elements.modal.classList.contains('visible')
+                ) {
+                    this.close();
+                }
+            };
+            document.addEventListener('keydown', this._escapeKeyHandler);
+        }
+
+        this.callbacks.onOpen?.();
+        firstTab?.focus({ preventScroll: true });
     }
 
     close() {
+        this.connection.modelEditor.cancelRequest();
+        this.connection.setMcpTestStatus('');
         if (this.elements.modal) {
             this.elements.modal.classList.remove('visible');
         }
@@ -216,10 +226,16 @@ export class SettingsView {
             this._escapeKeyHandler = null;
         }
 
-        if (this._saveFeedbackTimer) {
-            clearTimeout(this._saveFeedbackTimer);
-            this._saveFeedbackTimer = null;
+        if (this.activeSave) {
+            this.activeSave = null;
+            this.setSaving(false);
         }
+        this.clearSaveFeedback();
+        for (const element of this.background || []) element.inert = false;
+        this.background = null;
+        this.callbacks.onClose?.();
+        this.returnFocus?.focus({ preventScroll: true });
+        this.returnFocus = null;
     }
 
     setShortcuts(shortcuts) {
@@ -307,15 +323,11 @@ export class SettingsView {
         return this.about.getCurrentVersion();
     }
 
-    displayUpdateStatus(latest, current, isUpdateAvailable) {
-        this.about.displayUpdateStatus(latest, current, isUpdateAvailable);
+    displayUpdateStatus(latest, isUpdateAvailable) {
+        this.about.displayUpdateStatus(latest, isUpdateAvailable);
     }
 
     setAppVersion(version) {
         this.about.setCurrentVersion(version);
-    }
-
-    fire(event, data) {
-        if (this.callbacks[event]) this.callbacks[event](data);
     }
 }

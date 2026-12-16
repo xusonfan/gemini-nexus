@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Gemini Nexus",
-    "version": "5.4.0",
+    "version": "5.8.14",
     "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8Tkiv3U7GyFUNtXT6vE1OxnZpHwbTDeSYinDy/G4Nh1480o1VTll9MpwJhJlvze2Yb8jDTsEHdL/UkLj5wov8E9GdNT0Moegpi1hvnKZeHqQGA1AnFKmfucM+OXPWeQsRcS/FcbL/TPeXeit7mfNKE8Vfcf9CeD25JszJyp9K6guNIksmxX27sQC34BNZU1MTzi8l3jm3ORHQ3pRcb66XD2RkW8QcoklRlRzZ7z6FgMB/AJPxHczRVQV2x7BGtbgudWF7EYxjeL6edtG7U+9GtOmentqGaRNkitFsd8SP6ZYoI+lxssDqp2PtyYjj6Ki6+/t9q5Q0WOR6ib0w2VVCwIDAQAB",
     "permissions": [
         "sidePanel",
@@ -56,6 +56,13 @@
                 "mac": "Alt+O"
             },
             "description": "Start Gemini Nexus Area OCR"
+        },
+        "browser-control": {
+            "suggested_key": {
+                "default": "Alt+Shift+B",
+                "mac": "Alt+Shift+B"
+            },
+            "description": "Toggle Gemini Nexus Browser Control"
         }
     },
     "side_panel": {
@@ -169,7 +176,7 @@
     "web_accessible_resources": [
         {
             "resources": [
-                "logo.png",
+                "assets/icons/nexus.svg",
                 "sandbox/index.html",
                 "assets/cursors/cursor-chat.png",
                 "vendor/katex/katex.min.css",
