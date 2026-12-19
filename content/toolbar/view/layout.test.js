@@ -22,6 +22,31 @@ describe('GeminiViewLayout selection-anchored positioning', () => {
         return el;
     }
 
+    it('圆点避开鼠标落点，不跟随菜单拖动偏移', () => {
+        const trigger = createToolbar(20, 20);
+        const rect = new DOMRect(100, 200, 60, 20);
+        const layout = window.GeminiViewLayout;
+        layout.rememberOffsetFromDrag(rect, 500, 450, 200, 40);
+        layout.positionSelectionTrigger(trigger, rect, { x: 167, y: 224 });
+        expect(trigger.style.left).toBe('169px');
+        expect(trigger.style.top).toBe('222px');
+    });
+
+    it('右下角选区的圆点和工具栏向上翻转，记录拖动时使用实际高度', () => {
+        const trigger = createToolbar(20, 20);
+        const rect = new DOMRect(920, 770, 78, 20);
+        const layout = window.GeminiViewLayout;
+        const anchor = layout.positionSelectionTrigger(trigger, rect);
+        expect(trigger.style.left).toBe('970px');
+        expect(trigger.style.top).toBe('748px');
+        const toolbar = createToolbar(200, 40);
+        layout.positionElement(toolbar, anchor, false, null, { anchorMode: 'selection' });
+        expect(toolbar.style.top).toBe('700px');
+        layout.rememberOffsetFromDrag(anchor, 750, 680, 200, 40);
+        layout.positionElement(toolbar, anchor, false, null, { anchorMode: 'selection' });
+        expect(toolbar.style.top).toBe('680px');
+    });
+
     it('centers horizontally on the selection and places below it', () => {
         const el = createToolbar(200, 40);
         // Selection at x=400..600 (center 500), bottom=300

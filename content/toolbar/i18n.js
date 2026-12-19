@@ -185,6 +185,7 @@
                     : 'Could not read this image. Try opening the original image or choose another one.',
             },
 
+            selectionTools: isZh ? '划词工具' : 'Selection tools',
             aiTools: isZh ? 'AI 工具' : 'AI Tools',
             chatWithImage: isZh ? '带图片聊天' : 'Chat with image',
             describeImage: isZh ? '描述图片' : 'Describe image',

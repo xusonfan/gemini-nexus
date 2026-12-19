@@ -1,6 +1,36 @@
 (function () {
     window.GeminiStyles = window.GeminiStyles || {};
     window.GeminiStyles.Widget = `
+        /* 圆点只占 8px，透明边缘方便鼠标和触屏操作。 */
+        .selection-trigger {
+            position: absolute;
+            z-index: 999998;
+            width: 20px;
+            height: 20px;
+            padding: 0;
+            border: none;
+            border-radius: 50%;
+            background: transparent;
+            pointer-events: auto;
+            cursor: pointer;
+            user-select: none;
+            touch-action: manipulation;
+        }
+        .selection-trigger::before {
+            content: '';
+            display: block;
+            width: 8px;
+            height: 8px;
+            margin: auto;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #54aaff, #9060ff);
+            box-shadow: 0 0 0 1px var(--gnx-toolbar-bg), 0 1px 4px rgb(0 0 0 / 22%);
+        }
+        .selection-trigger:hover::before,
+        .selection-trigger:focus-visible::before {
+            box-shadow: 0 0 0 1px var(--gnx-toolbar-bg), 0 0 0 5px var(--gnx-primary-ring);
+        }
+
         /* Toolbar Styles — token-driven, follows prefers-color-scheme */
         .toolbar {
             position: absolute;
@@ -124,6 +154,13 @@
             background: var(--gnx-menu-bg);
             border: 1px solid var(--gnx-toolbar-border);
             box-shadow: var(--gnx-shadow-panel);
+        }
+
+        /* 补齐按钮和子菜单之间的空隙，移入子菜单时保持悬停。 */
+        .custom-selection-more-menu::before {
+            content: '';
+            position: absolute;
+            inset: -7px 0 100%;
         }
 
         .custom-selection-more:hover .custom-selection-more-menu,

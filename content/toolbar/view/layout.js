@@ -19,11 +19,54 @@
             rememberedOffset = { dx: 0, dy: 0 };
         },
 
-        rememberOffsetFromDrag: function (selectionRect, placedLeft, placedTop, placedWidth) {
+        positionSelectionTrigger: function (trigger, rect, mousePoint) {
+            const edge = 10;
+            const gap = 2;
+            const width = trigger.offsetWidth;
+            const height = trigger.offsetHeight;
+            const maxLeft = window.innerWidth - width - edge;
+            const maxTop = window.innerHeight - height - edge;
+            let left = clamp(rect.right + gap, edge, maxLeft);
+            let top = rect.bottom + gap;
+            if (top > maxTop) top = rect.top - height - gap;
+            top = clamp(top, edge, maxTop);
+
+            // 在行尾空白处松开鼠标时，不让新出现的按钮直接触发悬停。
+            if (
+                mousePoint &&
+                mousePoint.y >= top &&
+                mousePoint.y <= top + height &&
+                mousePoint.x >= left &&
+                mousePoint.x <= left + width
+            ) {
+                left =
+                    mousePoint.x + gap <= maxLeft
+                        ? mousePoint.x + gap
+                        : Math.max(edge, mousePoint.x - width - gap);
+            }
+
+            trigger.style.left = `${left + window.scrollX}px`;
+            trigger.style.top = `${top + window.scrollY}px`;
+            // 菜单翻转时也要避开末行；保存文档坐标，允许展开前滚动页面。
+            return {
+                left: left + window.scrollX,
+                width,
+                top: Math.min(rect.top, top) + window.scrollY,
+                bottom: Math.max(rect.bottom, top + height) + window.scrollY,
+            };
+        },
+
+        rememberOffsetFromDrag: function (
+            selectionRect,
+            placedLeft,
+            placedTop,
+            placedWidth,
+            placedHeight
+        ) {
             if (!selectionRect) return;
             const base = this.computeSelectionPosition(selectionRect, {
                 width: placedWidth || 0,
-                height: 0,
+                height: placedHeight || 0,
             });
             rememberedOffset = {
                 dx: placedLeft - base.left,

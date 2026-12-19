@@ -51,7 +51,9 @@
     function buildMainStructure() {
         const toolbarStrings = window.GeminiToolbarStrings || {};
         const toolbarHTML = `
-        <div class="toolbar" id="toolbar">
+        <button type="button" class="selection-trigger" id="selection-trigger" hidden
+            aria-label="${toolbarStrings.selectionTools || toolbarStrings.aiTools}" aria-controls="toolbar" aria-expanded="false"></button>
+        <div class="toolbar" id="toolbar" inert>
             <div class="toolbar-drag-handle" id="toolbar-drag">${ICONS.DRAG}</div>
             <button class="btn" id="btn-ask" title="${toolbarStrings.askAi}">${ICONS.LOGO}</button>
             <button class="btn" id="btn-copy" title="${toolbarStrings.copy}">${ICONS.COPY}</button>

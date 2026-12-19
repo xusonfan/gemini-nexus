@@ -170,6 +170,7 @@
             // pan listeners before a new WindowView recreates it.
             this.dragController?.reset?.();
             this.toolbarDragController?.reset?.();
+            this.view?.hideToolbar?.();
             this.view?.windowView?.hide?.();
             const previousImagePreview = this.view?.windowView?.imagePreview;
             if (previousImagePreview && typeof previousImagePreview.destroy === 'function') {
@@ -236,19 +237,7 @@
             this.toolbarDragController = new DragController(
                 this.view.elements.toolbar,
                 this.view.elements.toolbarDrag,
-                {
-                    onDragEnd: () => {
-                        const rect = this.currentSelectionRect;
-                        if (!rect) return;
-                        const placed = this.view.elements.toolbar.getBoundingClientRect();
-                        window.GeminiViewLayout.rememberOffsetFromDrag(
-                            rect,
-                            placed.left,
-                            placed.top,
-                            placed.width
-                        );
-                    },
-                }
+                { onDragEnd: () => this.view.widgetView.onToolbarDragEnd() }
             );
 
             // Double-click the drag handle to reset the toolbar to the default

@@ -1,5 +1,7 @@
 (function () {
     const Layout = window.GeminiViewLayout;
+    const HOVER_DELAY = 180;
+    const COLLAPSE_DELAY = 300;
 
     /**
      * Sub-controller for Floating Toolbar and Image Button
@@ -8,6 +10,7 @@
         constructor(elements) {
             this.elements = elements;
             this.initTooltips();
+            this.initSelectionTrigger();
         }
 
         initTooltips() {
@@ -54,19 +57,85 @@
             });
         }
 
-        showToolbar(rect, mousePoint) {
-            if (!this.elements.toolbar) return;
-            // Anchor to the selection (centered below, flipping above when tight)
-            // rather than to the mouse cursor, so the toolbar never covers the
-            // selected text and stays fully on-screen.
-            Layout.positionElement(this.elements.toolbar, rect, false, mousePoint, {
-                anchorMode: 'selection',
+        initSelectionTrigger() {
+            const { selectionTrigger, toolbar } = this.elements;
+            if (!selectionTrigger || !toolbar) return;
+
+            selectionTrigger.addEventListener('pointerenter', (event) => {
+                clearTimeout(this.hoverTimer);
+                if (event.pointerType === 'touch' || this.expanded) return;
+                this.hoverTimer = setTimeout(() => this.setExpanded(true), HOVER_DELAY);
             });
-            this.elements.toolbar.classList.add('visible');
+            selectionTrigger.addEventListener('mousedown', (event) => {
+                // 保留网页选区和输入框焦点，让复制、替换等操作仍作用于原文。
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            selectionTrigger.addEventListener('click', (event) => {
+                event.stopPropagation();
+                this.keepOpen = true;
+                this.setExpanded(true);
+            });
+            toolbar.addEventListener('pointerenter', () => clearTimeout(this.hoverTimer));
+            for (const element of [selectionTrigger, toolbar]) {
+                element.addEventListener('pointerleave', () => this.scheduleCollapse());
+            }
+        }
+
+        scheduleCollapse() {
+            clearTimeout(this.hoverTimer);
+            if (!this.expanded || this.keepOpen) return;
+            this.hoverTimer = setTimeout(() => {
+                const { toolbar } = this.elements;
+                if (!toolbar.matches('.dragging, :focus-within')) this.setExpanded(false);
+            }, COLLAPSE_DELAY);
+        }
+
+        getToolbarAnchor() {
+            const { left, width, top, bottom } = this.anchor;
+            return {
+                left: left - window.scrollX,
+                width,
+                top: top - window.scrollY,
+                bottom: bottom - window.scrollY,
+            };
+        }
+
+        onToolbarDragEnd() {
+            if (!this.expanded) return;
+            const { toolbar } = this.elements;
+            const { left, top, width, height } = toolbar.getBoundingClientRect();
+            Layout.rememberOffsetFromDrag(this.getToolbarAnchor(), left, top, width, height);
+            if (!toolbar.matches(':hover')) this.scheduleCollapse();
+        }
+
+        setExpanded(expanded) {
+            clearTimeout(this.hoverTimer);
+            if (this.expanded === expanded || (expanded && !this.anchor)) return;
+            const { selectionTrigger, toolbar } = this.elements;
+            if (expanded) {
+                Layout.positionElement(toolbar, this.getToolbarAnchor(), false, null, {
+                    anchorMode: 'selection',
+                });
+            }
+            this.expanded = expanded;
+            selectionTrigger.setAttribute('aria-expanded', String(expanded));
+            toolbar.toggleAttribute('inert', !expanded);
+            toolbar.classList.toggle('visible', expanded);
+        }
+
+        showToolbar(rect, mousePoint) {
+            const { selectionTrigger } = this.elements;
+            this.setExpanded(false);
+            this.keepOpen = false;
+            selectionTrigger.hidden = false;
+            this.anchor = Layout.positionSelectionTrigger(selectionTrigger, rect, mousePoint);
         }
 
         hideToolbar() {
-            if (this.elements.toolbar) this.elements.toolbar.classList.remove('visible');
+            this.setExpanded(false);
+            this.elements.selectionTrigger.hidden = true;
+            this.anchor = null;
         }
 
         showImageButton(rect) {
@@ -87,7 +156,7 @@
         }
 
         isToolbarVisible() {
-            return this.elements.toolbar && this.elements.toolbar.classList.contains('visible');
+            return Boolean(this.anchor);
         }
 
         toggleCopySelectionIcon(success) {

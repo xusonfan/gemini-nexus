@@ -75,6 +75,19 @@
         return { left, top, right: left + width, bottom: top + height, width, height };
     }
 
+    function getSelectionEndRect({ range, rect, mousePoint }) {
+        // 多行选区的整体右边界可能离末行很远，跳过换行产生的空矩形。
+        const lines = range?.getClientRects?.();
+        for (let i = (lines?.length || 0) - 1; i >= 0; i--) {
+            if (lines[i].width > 0 && lines[i].height > 0) return lines[i];
+        }
+        // 输入框没有文本范围的坐标，优先使用选字时的落点。
+        if (!range && mousePoint) {
+            return { right: mousePoint.x, top: mousePoint.y, bottom: mousePoint.y };
+        }
+        return rect;
+    }
+
     function getSelectionSignature(data) {
         if (!data || !data.text) return null;
         const rect = data.rect || {};
@@ -451,6 +464,13 @@
             if (!this.isSelectionEnabled) return;
 
             const signature = getSelectionSignature(data);
+            // 点击圆点或拖动工具栏也会触发选区检查，不能因此重置已展开的菜单。
+            if (
+                this.visible &&
+                isSameSelectionSignature(signature, this.currentSelectionSignature)
+            ) {
+                return;
+            }
             if (
                 !data.isDrag &&
                 isSameSelectionSignature(signature, this.dismissedSelectionSignature)
@@ -470,7 +490,8 @@
 
             this.ui.showGrammarButton(this.inputManager.hasSource());
 
-            this.show(rect, mousePoint);
+            this.ui.show(getSelectionEndRect(data), mousePoint);
+            this.visible = true;
         }
 
         handleSelectionClear() {
@@ -559,15 +580,6 @@
             } catch (error) {
                 this.showExtensionError(error.message || String(error));
             }
-        }
-
-        show(rect, mousePoint) {
-            this.lastRect = rect;
-            // Expose the active selection rect so the toolbar's drag handler can
-            // remember placement relative to the selection.
-            this.ui.currentSelectionRect = rect;
-            this.ui.show(rect, mousePoint);
-            this.visible = true;
         }
 
         hide() {

@@ -761,6 +761,23 @@ describe('GeminiToolbarController model persistence', () => {
         expect(ui.setCustomSelectionTools).toHaveBeenCalledWith(tools);
     });
 
+    it('使用末行定位圆点，保留问答选区，点击或拖动不重置菜单', () => {
+        const controller = new window.GeminiToolbarController();
+        controller.setSelectionEnabled(true);
+        const rect = new DOMRect(20, 40, 500, 60);
+        const lastLine = new DOMRect(20, 80, 75, 20);
+        const range = { getClientRects: () => [rect, lastLine, new DOMRect()] };
+        const data = { text: '跨行\n选区', rect, range, mousePoint: { x: 25, y: 44 } };
+
+        controller.handleSelection(data);
+        controller.handleSelection({ ...data, mousePoint: { x: 107, y: 112 } });
+        controller.handleSelection({ ...data, isDrag: true });
+
+        expect(ui.show).toHaveBeenCalledExactlyOnceWith(lastLine, data.mousePoint);
+        expect(controller.lastRect).toBe(rect);
+        expect(controller.lastMousePoint).toBe(data.mousePoint);
+    });
+
     it('suppresses re-opening the toolbar for the same selection after clicking outside', () => {
         const controller = new window.GeminiToolbarController();
         controller.setSelectionEnabled(true);

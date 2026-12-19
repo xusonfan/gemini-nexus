@@ -6,11 +6,11 @@
 
         /*
          * Content-widget design tokens.
-         * Scoped to the three widget roots so host pages are untouched.
+         * 样式变量仅作用于插件组件，不影响宿主页面。
          * Light values are the default; prefers-color-scheme: dark swaps
          * every surface without touching component rules.
          */
-        .toolbar, .ask-window, .image-btn {
+        .selection-trigger, .toolbar, .ask-window, .image-btn {
             --gnx-bg: #ffffff;
             --gnx-fg: #1d2030;
             --gnx-fg-muted: #454a60;
@@ -39,7 +39,7 @@
         }
 
         @media (prefers-color-scheme: dark) {
-            .toolbar, .ask-window, .image-btn {
+            .selection-trigger, .toolbar, .ask-window, .image-btn {
                 --gnx-bg: #1d1e27;
                 --gnx-fg: #f2f3fa;
                 --gnx-fg-muted: #c8cadb;

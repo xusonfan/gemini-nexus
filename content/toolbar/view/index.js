@@ -33,6 +33,7 @@
         cacheElements() {
             const getToolbarElement = (id) => this.shadow.getElementById(id);
             this.elements = {
+                selectionTrigger: getToolbarElement('selection-trigger'),
                 toolbar: getToolbarElement('toolbar'),
                 toolbarDrag: getToolbarElement('toolbar-drag'),
                 customSelectionTools: getToolbarElement('custom-selection-tools'),
