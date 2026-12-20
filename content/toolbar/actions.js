@@ -130,7 +130,7 @@
             }
         }
 
-        async handleImagePrompt(imageDataUrl, rect, mode, model = '') {
+        async handleImagePrompt(imageDataUrl, rect, mode, model = '', mousePoint = null) {
             const strings = this.toolbarStrings;
             const labelKey = getImageLabelKey(mode);
             const title = strings.titles[labelKey];
@@ -144,7 +144,7 @@
             // Keep the original provider and thinking level while the window opens.
             const provider = this.getCurrentProvider();
             const thinkingLevel = this.getCurrentWebThinkingLevel();
-            if ((await this.ui.showAskWindow(rect, null, title)) === false) return;
+            if ((await this.ui.showAskWindow(rect, null, title, mousePoint)) === false) return;
 
             if (provider !== 'web' && WEB_IMAGE_EDIT_KEYS.has(mode)) {
                 this.ui.setInputValue(inputValue);
@@ -178,12 +178,12 @@
             this.sendQuickAsk(message);
         }
 
-        async handleImageChat(imageDataUrl, rect, title = null) {
+        async handleImageChat(imageDataUrl, rect, title = null, mousePoint = null) {
             this.lastTranslationRequest = null;
 
             const askTitle =
                 title || this.toolbarStrings.chatWithImage || this.toolbarStrings.titles.analyze;
-            if ((await this.ui.showAskWindow(rect, null, askTitle)) === false) return;
+            if ((await this.ui.showAskWindow(rect, null, askTitle, mousePoint)) === false) return;
             this.pendingImageChat = { url: imageDataUrl };
             this.ui.setInputValue('');
         }

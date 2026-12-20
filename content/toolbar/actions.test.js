@@ -230,7 +230,7 @@ describe('ToolbarActions', () => {
 
         await actions.handleImageChat('data:image/png;base64,AAA', { x: 1, y: 2 });
 
-        expect(ui.showAskWindow).toHaveBeenCalledWith({ x: 1, y: 2 }, null, 'Analyze');
+        expect(ui.showAskWindow).toHaveBeenCalledWith({ x: 1, y: 2 }, null, 'Analyze', null);
         expect(ui.setInputValue).toHaveBeenCalledWith('');
         expect(ui.showLoading).not.toHaveBeenCalled();
         expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
@@ -266,10 +266,14 @@ describe('ToolbarActions', () => {
             'data:image/png;base64,AAA',
             { x: 1, y: 2 },
             'remove_bg',
-            'gemini-3.8-flash'
+            'gemini-3.8-flash',
+            { x: 70, y: 95 }
         );
 
-        expect(ui.showAskWindow).toHaveBeenCalledWith({ x: 1, y: 2 }, null, 'Remove background');
+        expect(ui.showAskWindow).toHaveBeenCalledWith({ x: 1, y: 2 }, null, 'Remove background', {
+            x: 70,
+            y: 95,
+        });
         expect(ui.setInputValue).toHaveBeenCalledWith('input remove background');
         expect(ui.showLoading).not.toHaveBeenCalled();
         expect(ui.showError).toHaveBeenCalledWith('Image editing requires Gemini Web.');

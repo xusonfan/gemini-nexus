@@ -50,9 +50,7 @@
                     button.textContent = tool.name;
                 }
                 button.addEventListener(direct ? 'mousedown' : 'click', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    this.onAction('custom_selection_tool', tool);
+                    this.onAction(event, 'custom_selection_tool', tool);
                 });
                 const parent = direct ? customSelectionTools : customSelectionMoreMenu;
                 parent.appendChild(button);

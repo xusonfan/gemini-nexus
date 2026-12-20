@@ -471,7 +471,7 @@ describe('GeminiToolbarController model persistence', () => {
 
         controller.handleClick({ target: document.body });
 
-        expect(dispatch).toHaveBeenCalledWith('cancel_ask', undefined);
+        expect(dispatch).toHaveBeenCalledWith('cancel_ask', undefined, undefined);
         expect(ui.hide).not.toHaveBeenCalled();
     });
 

@@ -337,6 +337,83 @@ describe('WindowView', () => {
         expect(elements.askWindow.classList.contains('is-collapsed')).toBe(false);
     });
 
+    it('折叠和首次展开按实际尺寸靠近点击点，后续输出不再重新定位', async () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        const point = { x: 950, y: 760 };
+        const position = window.GeminiViewLayout.positionElement;
+        await view.show({}, '选区', '翻译', () => {}, point);
+        view.showLoading();
+        expect(position).toHaveBeenCalledTimes(2);
+        expect(position).toHaveBeenLastCalledWith(elements.askWindow, null, true, point);
+
+        view.showResult('内容', null, true);
+        expect(position).toHaveBeenCalledTimes(3);
+        expect(position).toHaveBeenLastCalledWith(elements.askWindow, null, true, point);
+        view.showResult('内容更新', null, true);
+        view.showResult('内容更新完毕');
+        expect(position).toHaveBeenCalledTimes(3);
+    });
+
+    it('等待时每帧跟随最新鼠标位置，首段输出后停住', async () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        const position = window.GeminiViewLayout.positionElement;
+        const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(7);
+        const move = (x, y) =>
+            document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+        await view.show({}, '选区', '翻译', null, { x: 420, y: 330 });
+        view.showLoading();
+        move(520, 440);
+        move(630, 510);
+        expect(frames).toHaveBeenCalledTimes(1);
+        frames.mock.calls[0][0]();
+        expect(position).toHaveBeenLastCalledWith(elements.askWindow, null, true, {
+            x: 630,
+            y: 510,
+        });
+
+        const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+        move(720, 560);
+        view.showResult('首段', null, true);
+        expect(cancel).toHaveBeenCalledWith(7);
+        expect(position).toHaveBeenLastCalledWith(elements.askWindow, null, true, {
+            x: 720,
+            y: 560,
+        });
+        move(820, 620);
+        expect(frames).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['展开', '关闭', '拖动', '固定'])('手动%s时停止等待跟随', async (action) => {
+        const elements = createElements();
+        elements.buttons.headerExpand = document.createElement('button');
+        const view = new window.GeminiViewWindow(elements);
+        await view.show({}, '选区', '翻译', null, { x: 420, y: 330 });
+        view.showLoading();
+        const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(8);
+        const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+        const move = () => document.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 }));
+        move();
+        if (action === '展开') elements.buttons.headerExpand.click();
+        if (action === '关闭') view.hide();
+        if (action === '拖动') view.undockWindow();
+        if (action === '固定') view.setPinned(true);
+        expect(cancel).toHaveBeenCalledWith(8);
+        move();
+        expect(frames).toHaveBeenCalledTimes(1);
+    });
+
+    it('拖动等待中的标题栏后，展开不跳回点击位置', async () => {
+        const view = new window.GeminiViewWindow(createElements());
+        await view.show({}, '选区', '翻译', null, { x: 950, y: 760 });
+        view.showLoading();
+        view.undockWindow();
+        window.GeminiViewLayout.positionElement.mockClear();
+        view.showResult('结果');
+        expect(window.GeminiViewLayout.positionElement).not.toHaveBeenCalled();
+    });
+
     it('keeps the window expanded for follow-up questions after a result is shown', async () => {
         const elements = createElements();
         const view = new window.GeminiViewWindow(elements);
@@ -370,7 +447,7 @@ describe('WindowView', () => {
         expect(view.isCollapsed()).toBe(false);
     });
 
-    it('does not auto-scroll to the bottom while streaming in floating windows', async () => {
+    it('浮窗在流式更新和完成时保留阅读位置，追问时才回到顶部', async () => {
         const elements = createElements();
         Object.defineProperty(elements.resultArea, 'scrollHeight', {
             configurable: true,
@@ -390,6 +467,13 @@ describe('WindowView', () => {
         elements.resultArea.scrollTop = 120;
         view.showResult('<p>chunk one</p><p>chunk two</p>', null, true);
         expect(elements.resultArea.scrollTop).toBe(120);
+
+        elements.resultArea.scrollTop = 240;
+        view.showResult('<p>chunk one</p><p>chunk two</p><p>done</p>', null, false);
+        expect(elements.resultArea.scrollTop).toBe(240);
+
+        view.showLoading('追问中');
+        expect(elements.resultArea.scrollTop).toBe(0);
     });
 
     it('toggles the pinned state for outside-click dismissal', async () => {

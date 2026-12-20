@@ -59,6 +59,19 @@ describe('ToolbarDispatcher', () => {
         }
     );
 
+    it('划词后移动鼠标点击翻译，优先使用按钮点击位置而不是选区松手位置', async () => {
+        const controller = {
+            currentSelection: '选中文本',
+            lastMousePoint: { x: 20, y: 40 },
+            inputManager: {},
+            ui: { getSelectedModel: () => 'auto' },
+            actions: { handleQuickAction: vi.fn() },
+        };
+        const point = { x: 510, y: 390 };
+        await new window.GeminiToolbarDispatcher(controller).dispatch('translate', null, point);
+        expect(controller.actions.handleQuickAction.mock.lastCall[4]).toEqual(point);
+    });
+
     it('dispatches image text translation through the image translate prompt', async () => {
         const rect = { left: 10, top: 20, width: 200, height: 120 };
         const controller = {
@@ -79,7 +92,12 @@ describe('ToolbarDispatcher', () => {
             lastSessionId: 'previous-session',
         };
 
-        await new window.GeminiToolbarDispatcher(controller).dispatch('image_translate');
+        const point = { x: 120, y: 46 };
+        await new window.GeminiToolbarDispatcher(controller).dispatch(
+            'image_translate',
+            null,
+            point
+        );
 
         expect(controller.ui.hideImageButton).toHaveBeenCalledTimes(1);
         expect(controller.lastSessionId).toBeNull();
@@ -87,7 +105,8 @@ describe('ToolbarDispatcher', () => {
             'data:image/png;base64,AAA',
             rect,
             'translate',
-            'gemini-3-pro'
+            'gemini-3-pro',
+            point
         );
     });
 
@@ -119,7 +138,9 @@ describe('ToolbarDispatcher', () => {
         expect(controller.actions.handleImagePrompt).not.toHaveBeenCalled();
         expect(controller.actions.handleImageChat).toHaveBeenCalledWith(
             'data:image/png;base64,AAA',
-            rect
+            rect,
+            null,
+            null
         );
     });
 
@@ -150,7 +171,8 @@ describe('ToolbarDispatcher', () => {
             'https://example.test/actual-large.png',
             rect,
             'remove_bg',
-            'gemini-3-pro'
+            'gemini-3-pro',
+            null
         );
     });
 
@@ -192,7 +214,8 @@ describe('ToolbarDispatcher', () => {
             'data:image/png;base64,converted',
             rect,
             'remove_text',
-            'gemini-3-pro'
+            'gemini-3-pro',
+            null
         );
     });
 
@@ -215,7 +238,8 @@ describe('ToolbarDispatcher', () => {
             'new',
             {},
             'ocr',
-            'auto'
+            'auto',
+            null
         );
     });
 
@@ -251,10 +275,11 @@ describe('ToolbarDispatcher', () => {
             },
         };
 
-        await new window.GeminiToolbarDispatcher(controller).dispatch('image_expand');
+        const point = { x: 177, y: 65 };
+        await new window.GeminiToolbarDispatcher(controller).dispatch('image_expand', null, point);
 
         expect(controller.actions.handleImagePrompt).not.toHaveBeenCalled();
-        expect(controller.ui.showAskWindow).toHaveBeenCalledWith(rect, null, 'Image tools');
+        expect(controller.ui.showAskWindow).toHaveBeenCalledWith(rect, null, 'Image tools', point);
         expect(controller.ui.showError).toHaveBeenCalledWith('Could not read image.');
     });
 

@@ -147,6 +147,21 @@ describe('GeminiViewLayout selection-anchored positioning', () => {
         expect(el.style.top).toBe('308px');
     });
 
+    it('网页滚动后，右下角浮窗按点击的视口坐标向左上翻转', () => {
+        window.scrollX = 40;
+        window.scrollY = 1500;
+        const point = { x: 950, y: 760 };
+        for (const [width, height] of [
+            [160, 36],
+            [380, 360],
+        ]) {
+            const panel = createToolbar(width, height);
+            window.GeminiViewLayout.positionElement(panel, null, true, point);
+            expect(parseFloat(panel.style.left) + width).toBe(point.x - 12);
+            expect(parseFloat(panel.style.top) + height).toBe(point.y - 12);
+        }
+    });
+
     it('falls back to cursor anchoring when anchorMode is not selection', () => {
         const el = createToolbar(200, 40);
         const rect = { left: 400, top: 260, right: 600, bottom: 300, width: 200, height: 40 };

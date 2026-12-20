@@ -50,9 +50,25 @@ describe('ToolbarUIActions', () => {
 
         expect(event.preventDefault).toHaveBeenCalledTimes(1);
         expect(event.stopPropagation).toHaveBeenCalledTimes(1);
-        expect(manager.fireCallback).toHaveBeenCalledWith('onAction', 'translate', {
-            modifiers: { shift: false },
-        });
+        expect(manager.fireCallback).toHaveBeenCalledWith(
+            'onAction',
+            'translate',
+            { modifiers: { shift: false } },
+            null
+        );
+    });
+
+    it('保留点击时的视口坐标和 Shift 状态', () => {
+        const manager = createManager();
+        const actions = new window.GeminiToolbarUIActions(manager);
+        const event = new MouseEvent('mousedown', { clientX: 725, clientY: 438, shiftKey: true });
+        actions.triggerAction(event, 'explain');
+        expect(manager.fireCallback).toHaveBeenCalledWith(
+            'onAction',
+            'explain',
+            { modifiers: { shift: true } },
+            { x: 725, y: 438 }
+        );
     });
 
     it('copies the rendered result text and restores the copy icon', async () => {

@@ -57,7 +57,7 @@
             this.actionSequence++;
         }
 
-        async dispatch(actionType, actionPayload) {
+        async dispatch(actionType, actionPayload, mousePoint = null) {
             const sequence = ++this.actionSequence;
             const currentModel = this.ui.getSelectedModel();
 
@@ -68,21 +68,24 @@
                     if (!image) return;
                     const { imageUrl, imageRect } = image;
                     if (imageMode === 'chat') {
-                        this.actions.handleImageChat(imageUrl, imageRect);
+                        this.actions.handleImageChat(imageUrl, imageRect, null, mousePoint);
                     } else {
                         this.actions.handleImagePrompt(
                             imageUrl,
                             imageRect,
                             imageMode,
-                            currentModel
+                            currentModel,
+                            mousePoint
                         );
                     }
                 } catch {
-                    if (sequence === this.actionSequence) await this._showImageLoadError();
+                    if (sequence === this.actionSequence)
+                        await this._showImageLoadError(mousePoint);
                 }
                 return;
             }
 
+            const selectionPoint = mousePoint ?? this.controller.lastMousePoint;
             switch (actionType) {
                 case 'copy_selection':
                     if (this.controller.currentSelection) {
@@ -103,7 +106,7 @@
                             this.controller.lastRect,
                             this.controller.currentSelection,
                             window.GeminiToolbarStrings?.ask || 'Ask Gemini',
-                            this.controller.lastMousePoint
+                            selectionPoint
                         );
                         this.controller.visible = true;
                     }
@@ -125,7 +128,7 @@
                         this.controller.currentSelection,
                         this.controller.lastRect,
                         currentModel,
-                        this.controller.lastMousePoint,
+                        selectionPoint,
                         { includePageContext }
                     );
                     if (shown !== false && actionType === 'grammar') {
@@ -142,7 +145,7 @@
                         this.controller.currentSelection,
                         this.controller.lastRect,
                         currentModel,
-                        this.controller.lastMousePoint
+                        selectionPoint
                     );
                     break;
 
@@ -163,7 +166,7 @@
                         this.controller.currentSelection,
                         this.controller.lastRect,
                         currentModel,
-                        this.controller.lastMousePoint
+                        selectionPoint
                     );
                     break;
 
@@ -221,16 +224,17 @@
             this.controller.lastSessionId = null;
         }
 
-        async _showImageLoadError() {
+        async _showImageLoadError(mousePoint) {
             const currentImage = this.imageDetector.getCurrentImage();
             const imageRect = currentImage?.getBoundingClientRect?.() || this.controller.lastRect;
-            if (!imageRect) return;
+            if (!imageRect && !mousePoint) return;
 
             this.ui.hideImageButton();
             const shown = await this.ui.showAskWindow(
                 imageRect,
                 null,
-                window.GeminiToolbarStrings?.imageTools || 'Image tools'
+                window.GeminiToolbarStrings?.imageTools || 'Image tools',
+                mousePoint
             );
             if (shown === false) return;
             this.ui.showError(

@@ -45,7 +45,7 @@ describe('GeminiCustomSelectionToolsUI', () => {
 
         const direct = document.querySelector('.custom-selection-tool-btn');
         direct.dispatchEvent(new MouseEvent('mousedown'));
-        expect(onAction).toHaveBeenCalledWith('custom_selection_tool', {
+        expect(onAction).toHaveBeenCalledWith(expect.any(MouseEvent), 'custom_selection_tool', {
             name: 'Formal',
             prompt: 'Rewrite',
             enabled: true,
@@ -54,7 +54,7 @@ describe('GeminiCustomSelectionToolsUI', () => {
         expect(onAction).toHaveBeenCalledTimes(1);
 
         document.querySelector('.custom-selection-more-item').click();
-        expect(onAction).toHaveBeenCalledWith('custom_selection_tool', {
+        expect(onAction).toHaveBeenCalledWith(expect.any(MouseEvent), 'custom_selection_tool', {
             name: 'Explain',
             prompt: 'Explain',
             enabled: true,

@@ -214,7 +214,7 @@
             this.customSelectionTools = new CustomSelectionToolsUI({
                 elements: this.view.elements,
                 tools: this.customSelectionTools?.getTools?.() || [],
-                onAction: (...args) => this.fireCallback('onAction', ...args),
+                onAction: (...args) => this.actionsDelegate.triggerAction(...args),
             });
             this._bindDragControllers();
 
@@ -278,10 +278,6 @@
 
         get codeCopy() {
             return this.codeCopyHandler;
-        }
-
-        handleImageClick() {
-            this.fireCallback('onAction', 'image_analyze');
         }
 
         handleImageHover(isHovering) {

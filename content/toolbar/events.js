@@ -57,11 +57,7 @@
                 this._bindTrigger(buttons[buttonName], 'mousedown', actionName);
             });
 
-            this._add(imageBtn, 'click', (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                this.toolbarUi.handleImageClick();
-            });
+            this._bindTrigger(imageBtn, 'click', 'image_analyze');
             this._add(imageBtn, 'mouseover', () => this.toolbarUi.handleImageHover(true));
             this._add(imageBtn, 'mouseout', () => this.toolbarUi.handleImageHover(false));
 

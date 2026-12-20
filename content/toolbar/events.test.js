@@ -113,7 +113,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             isWindowVisible: vi.fn(() => false),
@@ -144,6 +143,9 @@ describe('ToolbarEvents', () => {
 
         expect(triggerAction).toHaveBeenCalledTimes(1);
         expect(triggerAction.mock.calls[0][1]).toBe('image_translate');
+        const click = new document.defaultView.MouseEvent('click', { clientX: 60, clientY: 130 });
+        imageBtn.dispatchEvent(click);
+        expect(triggerAction).toHaveBeenLastCalledWith(click, 'image_analyze');
         events.disconnect();
     });
 
@@ -161,7 +163,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             isWindowVisible: vi.fn(() => false),
@@ -208,7 +209,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             isWindowVisible: vi.fn(() => true),
@@ -267,7 +267,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleProviderChange,
             handleModelChange: vi.fn(),
@@ -313,7 +312,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleProviderChange: vi.fn(),
             handleModelChange: vi.fn(),
@@ -367,7 +365,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             handleTranslationTargetsChange,
@@ -419,7 +416,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             handleTranslationTargetsChange: vi.fn(),
@@ -492,7 +488,6 @@ describe('ToolbarEvents', () => {
                 cancelAsk: vi.fn(),
                 stopAsk: vi.fn(),
             },
-            handleImageClick: vi.fn(),
             handleImageHover: vi.fn(),
             handleModelChange: vi.fn(),
             isWindowVisible: vi.fn(() => false),

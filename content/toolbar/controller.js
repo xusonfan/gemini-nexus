@@ -562,8 +562,8 @@
             this.syncWebThinkingForModel(this.ui?.getSelectedModel?.(), { toggle: true });
         }
 
-        handleAction(actionType, actionPayload) {
-            this.dispatcher.dispatch(actionType, actionPayload);
+        handleAction(actionType, actionPayload, mousePoint) {
+            this.dispatcher.dispatch(actionType, actionPayload, mousePoint);
         }
 
         async readSelectionAloud() {

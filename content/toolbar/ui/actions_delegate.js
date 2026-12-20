@@ -16,11 +16,17 @@
             return this.manager.renderer;
         }
 
-        triggerAction(event, action) {
+        triggerAction(event, action, payload) {
             consumeEvent(event);
-            this.manager.fireCallback('onAction', action, {
-                modifiers: { shift: event.shiftKey === true },
-            });
+            // 浮窗使用视口坐标；键盘触发的点击通常没有位置，保留原来的定位方式。
+            const { clientX: x, clientY: y } = event;
+            const mousePoint = x || y ? { x, y } : null;
+            this.manager.fireCallback(
+                'onAction',
+                action,
+                payload ?? { modifiers: { shift: event.shiftKey === true } },
+                mousePoint
+            );
         }
 
         // Separate names because events.js dispatches by method name; the body is
