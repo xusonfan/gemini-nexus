@@ -43,6 +43,7 @@
                 askWindow: getToolbarElement('ask-window'),
                 askHeader: getToolbarElement('ask-header'),
                 windowTitle: getToolbarElement('window-title'),
+                windowStatus: getToolbarElement('window-status'),
                 contextPreview: getToolbarElement('context-preview'),
                 askInput: getToolbarElement('ask-input'),
                 inputContainer: getToolbarElement('ask-input')?.closest('.input-container') || null,
@@ -68,6 +69,7 @@
                     summarize: getToolbarElement('btn-summarize'),
                     generateImage: getToolbarElement('btn-generate-image'),
                     readSelection: getToolbarElement('btn-read-selection'),
+                    headerMinimize: getToolbarElement('btn-header-minimize'),
                     headerExpand: getToolbarElement('btn-header-expand'),
                     headerPin: getToolbarElement('btn-header-pin'),
                     headerClose: getToolbarElement('btn-header-close'),
@@ -121,6 +123,9 @@
         isWindowCollapsed() {
             return this.windowView.isCollapsed();
         }
+        restoreWindow() {
+            this.windowView.restore();
+        }
         setWindowPinned(pinned) {
             this.windowView.setPinned(pinned);
         }
@@ -138,8 +143,8 @@
             this.windowView.showResult(text, title, isStreaming);
         }
 
-        updateStreamingState(isStreaming) {
-            this.windowView.updateStreamingState(isStreaming);
+        updateStreamingState(isStreaming, status) {
+            this.windowView.updateStreamingState(isStreaming, status);
         }
 
         showError(text) {

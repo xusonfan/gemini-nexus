@@ -16,6 +16,7 @@ function createElements() {
         resultArea: document.createElement('div'),
         resultText,
         windowTitle: document.createElement('div'),
+        windowStatus: document.createElement('span'),
         windowFooter: document.createElement('div'),
         footerStop: document.createElement('div'),
         footerActions: document.createElement('div'),
@@ -25,6 +26,8 @@ function createElements() {
         translationTargetSummary: document.createElement('span'),
         translationTargetOptions: document.createElement('div'),
         buttons: {
+            headerMinimize: document.createElement('button'),
+            headerExpand: document.createElement('button'),
             copy: document.createElement('button'),
             replace: document.createElement('button'),
             insert: document.createElement('button'),
@@ -402,6 +405,71 @@ describe('WindowView', () => {
         expect(cancel).toHaveBeenCalledWith(8);
         move();
         expect(frames).toHaveBeenCalledTimes(1);
+    });
+
+    it('等待中手动最小化会停止跟随，首段和最终回答都不抢焦点或展开', async () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        const focus = vi.spyOn(elements.askInput, 'focus');
+        vi.useFakeTimers();
+        try {
+            await view.show({}, '选区', '翻译', null, { x: 420, y: 330 });
+            view.showLoading();
+            elements.buttons.headerMinimize.click();
+            const frames = vi.spyOn(window, 'requestAnimationFrame');
+            document.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 }));
+            expect(frames).not.toHaveBeenCalled();
+            view.showResult('首段', null, true);
+            expect(view.isCollapsed()).toBe(true);
+            view.showResult('完整回答');
+            vi.runAllTimers();
+            expect(focus).not.toHaveBeenCalled();
+            expect(view.isVisible()).toBe(true);
+            expect(elements.askWindow.classList.contains('is-minimized')).toBe(true);
+            elements.buttons.headerExpand.click();
+            expect(view.isCollapsed()).toBe(false);
+            expect(elements.resultText.textContent).toBe('完整回答');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('恢复时保留草稿、固定、贴边和阅读位置，关闭重开清除最小化状态', async () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        await view.show({}, '选区', '翻译');
+        view.showResult('第一段', null, true);
+        view.setPinned(true);
+        view.dockWindow('right', 160);
+        view.setInputValue('追问草稿');
+        elements.resultArea.scrollTop = 120;
+        elements.buttons.headerMinimize.click();
+        elements.resultArea.scrollTop = 0;
+        view.showResult('完整回答');
+        elements.buttons.headerExpand.click();
+        expect(elements.resultArea.scrollTop).toBe(120);
+        expect(elements.askInput.value).toBe('追问草稿');
+        expect(view.isPinned()).toBe(true);
+        expect(elements.askWindow.dataset.dock).toBe('right');
+        elements.buttons.headerMinimize.click();
+        view.hide();
+        await view.show({}, null, '提问');
+        expect(view.isCollapsed()).toBe(false);
+        expect(elements.askWindow.dataset.status).toBe('');
+        expect(elements.askInput.value).toBe('');
+    });
+
+    it('最小化拖至右下角后按展开尺寸限制位置', async () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        await view.show({}, null, '提问');
+        elements.buttons.headerMinimize.click();
+        const { innerWidth, innerHeight } = window;
+        elements.askWindow.getBoundingClientRect = () =>
+            new DOMRect(innerWidth - 120, innerHeight - 40, 380, 360);
+        elements.buttons.headerExpand.click();
+        expect(elements.askWindow.style.left).toBe(`${innerWidth - 380}px`);
+        expect(elements.askWindow.style.top).toBe(`${innerHeight - 360}px`);
     });
 
     it('拖动等待中的标题栏后，展开不跳回点击位置', async () => {

@@ -441,10 +441,10 @@
             if (retry) retry.disabled = blocked;
         }
 
-        stopLoading() {
+        stopLoading(status = 'cancelled') {
             this.activeRequestId = null;
             this.renderer?.stopStreaming();
-            this.view.updateStreamingState(false);
+            this.view.updateStreamingState(false, status);
             if (this.grammarManager) {
                 this.grammarManager.updateResultActions(false);
             }

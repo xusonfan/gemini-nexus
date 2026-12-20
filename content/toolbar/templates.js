@@ -112,6 +112,7 @@
                 <div class="header-title-group">
                     <span class="header-spinner" aria-hidden="true"></span>
                     <span class="window-title" id="window-title">${toolbarStrings.windowTitle}</span>
+                    <span class="window-status" id="window-status" role="status"></span>
                     <span class="context-preview hidden" id="context-preview"></span>
                     ${buildTranslationTargetMarkup(toolbarStrings)}
                 </div>
@@ -135,6 +136,9 @@
                     </div>
                     <button class="ask-thinking-toggle" id="ask-thinking-toggle" type="button" hidden title="${toolbarStrings.toolbarThinkingToggleAria || 'Toggle thinking level'}" aria-label="${toolbarStrings.toolbarThinkingToggleAria || 'Toggle thinking level'}" aria-pressed="false">
                         ${ICONS.ZAP}
+                    </button>
+                    <button class="icon-btn" id="btn-header-minimize" type="button" title="${toolbarStrings.minimizeWindow || 'Minimize window'}" aria-label="${toolbarStrings.minimizeWindow || 'Minimize window'}">
+                        ${ICONS.MINIMIZE}
                     </button>
                     <button class="icon-btn" id="btn-header-expand" type="button" title="${toolbarStrings.expandWindow || 'Expand window'}" aria-label="${toolbarStrings.expandWindow || 'Expand window'}">
                         ${ICONS.EXPAND}

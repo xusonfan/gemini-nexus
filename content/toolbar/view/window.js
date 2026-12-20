@@ -36,18 +36,23 @@
             });
             this.translationTargets = new window.GeminiTranslationTargetView(this.elements);
             this.hasResult = false;
-            this.collapsed = false;
+            this.mode = 'expanded';
             this.followFrame = null;
             this.handleMouseMove = this.handleMouseMove.bind(this);
+            this.elements.buttons?.headerMinimize?.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                this.minimize();
+            });
             this.elements.buttons?.headerExpand?.addEventListener('click', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                this.setCollapsed(false);
+                this.restore();
             });
         }
 
         isCollapsed() {
-            return this.collapsed === true;
+            return this.mode !== 'expanded';
         }
 
         handleMouseMove(event) {
@@ -71,19 +76,56 @@
             this.openingPoint = null;
         }
 
-        setCollapsed(collapsed) {
-            if (this.collapsed === collapsed) return;
-            this.collapsed = collapsed === true;
+        setMode(mode) {
+            if (this.mode === mode) return;
+            this.mode = mode;
             const { askWindow } = this.elements;
-            askWindow?.classList.toggle('is-collapsed', this.collapsed);
-            if (!askWindow || !this.openingPoint) return;
+            askWindow.classList.toggle('is-collapsed', this.isCollapsed());
+            askWindow.classList.toggle('is-minimized', mode === 'minimized');
 
-            // 展开时按最后的鼠标位置和完整窗口尺寸定位一次，之后不再移动。
+            // 只在自动等待期间跟随；手动最小化留在原地，不再追踪鼠标。
+            if (mode === 'minimized') {
+                this.stopFollowingMouse();
+                return;
+            }
+            if (!this.openingPoint) return;
             Layout.positionElement(askWindow, null, true, this.openingPoint);
-            if (this.collapsed && !this.pinned) {
+            if (mode === 'waiting' && !this.pinned) {
                 document.addEventListener('mousemove', this.handleMouseMove, true);
             } else {
                 this.stopFollowingMouse();
+            }
+        }
+
+        minimize() {
+            if (this.mode === 'minimized') return;
+            this.translationTargets.closeDropdown();
+            this.savedScrollTop = this.elements.resultArea?.scrollTop ?? 0;
+            this.setMode('minimized');
+        }
+
+        restore() {
+            const minimized = this.mode === 'minimized';
+            this.setMode('expanded');
+            if (!minimized) return;
+            const { askWindow, resultArea } = this.elements;
+            if (resultArea) resultArea.scrollTop = this.savedScrollTop;
+            // 紧凑标题栏可能被拖到右下角，恢复时按完整尺寸限制位置。
+            const { left, top, width, height } = askWindow.getBoundingClientRect();
+            if (!askWindow.hasAttribute('data-dock')) {
+                askWindow.style.left = `${Math.max(0, Math.min(left, window.innerWidth - width))}px`;
+            }
+            askWindow.style.top = `${Math.max(0, Math.min(top, window.innerHeight - height))}px`;
+        }
+
+        setStatus(status) {
+            if (this.status === status) return;
+            this.status = status;
+            const { askWindow, windowStatus } = this.elements;
+            askWindow.dataset.status = status;
+            if (windowStatus) {
+                windowStatus.textContent =
+                    window.GeminiToolbarStrings?.windowStatus?.[status] || '';
             }
         }
 
@@ -98,7 +140,8 @@
             this.hideInput = options?.hideInput === true;
             this.autoFocus = options?.autoFocus !== false && !this.hideInput;
             this.stopFollowingMouse();
-            this.setCollapsed(false);
+            this.setMode('expanded');
+            this.setStatus('');
             if (savedSize) {
                 let { w, h } = savedSize;
                 const maxW = window.innerWidth * 0.95;
@@ -138,7 +181,7 @@
             this.setPinned(false);
             if (this.autoFocus && this.elements.askInput) {
                 setTimeout(() => {
-                    if (sequence === this.openSequence && !this.collapsed) {
+                    if (sequence === this.openSequence && !this.isCollapsed()) {
                         this.elements.askInput.focus();
                     }
                 }, 50);
@@ -191,7 +234,8 @@
                 this.elements.askWindow.classList.remove('visible');
                 this.elements.askWindow.classList.remove('result-only');
             }
-            this.setCollapsed(false);
+            this.setMode('expanded');
+            this.setStatus('');
             this.setInputVisible(true);
             this.hideInput = false;
             this.autoFocus = true;
@@ -248,9 +292,9 @@
             // 只在新请求开始时回到顶部，流式更新和完成时不打断阅读。
             if (this.elements.resultArea) this.elements.resultArea.scrollTop = 0;
 
-            // 首次等待时只保留标题栏，追问时保持窗口展开。
-            if (!this.hasResult) this.setCollapsed(true);
             this.updateStreamingState(true);
+            // 首次等待时只保留标题栏，追问时保留用户选择的窗口状态。
+            if (!this.hasResult && !this.isCollapsed()) this.setMode('waiting');
         }
 
         showWebProgress(message) {
@@ -275,7 +319,7 @@
             this.setResultActionsEnabled(Boolean(htmlContent));
 
             this.hasResult = true;
-            this.setCollapsed(false);
+            if (this.mode === 'waiting') this.restore();
             this.updateStreamingState(isStreaming);
 
             if (!isStreaming && !htmlContent) {
@@ -283,12 +327,16 @@
             }
         }
 
-        updateStreamingState(isStreaming) {
+        updateStreamingState(isStreaming, status) {
             if (!this.elements.askWindow) return;
 
+            // 最终内容可能在结束通知之后才渲染，不能把已停止误报为已完成。
+            if (isStreaming) this.setStatus('loading');
+            else if (status) this.setStatus(status);
+            else if (this.status !== 'cancelled') this.setStatus('success');
             this.setFooterState({ stop: isStreaming, actions: !isStreaming });
             if (!isStreaming) {
-                this.setCollapsed(false);
+                if (this.mode === 'waiting') this.restore();
                 this.loadingMessage?.remove();
                 this.loadingMessage = null;
                 this.toggleCopyIcon(false);
@@ -302,7 +350,7 @@
             this.setResultActionsEnabled(false);
 
             this.hasResult = true;
-            this.updateStreamingState(false);
+            this.updateStreamingState(false, 'error');
         }
 
         toggleCopyIcon(success) {

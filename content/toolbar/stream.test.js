@@ -26,6 +26,8 @@ describe('Web quick-ask progress and recovery', () => {
         const shadow = document.createElement('div').attachShadow({ mode: 'open' });
         shadow.innerHTML = `<div class="visible" id="ask-window">
             <div id="result-text"></div><button id="btn-retry"></button>
+            <button id="btn-header-minimize"></button><button id="btn-header-expand"></button>
+            <span id="window-status"></span>
             <div id="footer-stop"></div><div id="footer-actions"></div>
         </div>`;
         ui = new window.GeminiToolbarUI();
@@ -45,6 +47,27 @@ describe('Web quick-ask progress and recovery', () => {
     function progress(stage, source = 'toolbar') {
         handle({ action: 'GEMINI_WEB_PROGRESS', source, stage });
     }
+
+    it.each([
+        ['success', '已完成'],
+        ['cancelled', '已停止'],
+        ['error', '生成失败'],
+    ])('最小化后收到 %s 不自动展开，保留最终状态', (status, label) => {
+        ui.activeRequestId = 'active';
+        ui.showLoading();
+        elements.buttons.headerMinimize.click();
+        expect(elements.windowStatus.textContent).toBe('生成中');
+        expect(ui.activeRequestId).toBe('active');
+        handle({ action: 'GEMINI_STREAM_DONE', result: { status, text: '回复' } });
+        // 模拟最终渲染晚于结束通知。
+        if (status !== 'error') ui.view.showResult('回复', null, false);
+        expect(elements.windowStatus.textContent).toBe(label);
+        expect(ui.isWindowCollapsed()).toBe(true);
+        expect(ui.activeRequestId).toBeNull();
+        elements.buttons.headerExpand.click();
+        expect(ui.isWindowCollapsed()).toBe(false);
+        expect(elements.resultText.textContent).toContain('回复');
+    });
 
     it('keeps repeated Enter from replacing a request and routes stop to its own ID', () => {
         actions.handleSubmitAsk('First', null);

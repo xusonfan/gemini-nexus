@@ -72,7 +72,7 @@
                         result.status === 'error' ||
                         result.status === 'cancelled')
                 ) {
-                    this.ui.stopLoading();
+                    this.ui.stopLoading(result.status);
                 }
             }
         }

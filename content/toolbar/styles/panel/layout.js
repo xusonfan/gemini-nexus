@@ -87,7 +87,7 @@
         .ask-window[data-dock="left"]::after { right: 3px; }
         .ask-window[data-dock="right"]::after { left: 3px; }
 
-        /* 等待首次输出时仅显示标题栏。 */
+        /* 自动等待和手动最小化共用紧凑标题栏，不改变展开尺寸。 */
         .ask-window.is-collapsed {
             width: auto !important;
             height: auto !important;
@@ -119,8 +119,32 @@
             box-sizing: border-box;
             animation: gnx-header-spin 0.8s linear infinite;
         }
-        .ask-window.is-collapsed .header-spinner {
+        .ask-window.is-collapsed[data-status="loading"] .header-spinner {
             display: inline-block;
+        }
+        .window-status,
+        .ask-window.is-minimized .context-preview,
+        .ask-window.is-minimized #btn-header-minimize {
+            display: none;
+        }
+        .ask-window.is-minimized .window-status:not(:empty) {
+            display: inline-block;
+            color: var(--gnx-primary);
+            font-size: 12px;
+            white-space: nowrap;
+        }
+        .ask-window.is-minimized[data-status="error"] .window-status {
+            color: var(--gnx-error);
+        }
+        .ask-window.is-minimized .window-title {
+            flex-shrink: 1;
+        }
+        /* 贴边最小化时仍显示状态和恢复入口。 */
+        .ask-window.is-minimized[data-dock] {
+            transform: none !important;
+        }
+        .ask-window.is-minimized[data-dock]::after {
+            display: none;
         }
         #btn-header-expand {
             display: none;

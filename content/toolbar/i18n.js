@@ -135,6 +135,13 @@
                 : 'Pin window (keep open when clicking outside)',
             unpinWindow: isZh ? '取消固定' : 'Unpin window',
             expandWindow: isZh ? '展开弹窗' : 'Expand window',
+            minimizeWindow: isZh ? '最小化弹窗' : 'Minimize window',
+            windowStatus: {
+                loading: isZh ? '生成中' : 'Generating',
+                success: isZh ? '已完成' : 'Done',
+                error: isZh ? '生成失败' : 'Failed',
+                cancelled: isZh ? '已停止' : 'Stopped',
+            },
             askPlaceholder: isZh ? '询问 Gemini...' : 'Ask Gemini...',
             toolbarProviderLabel: isZh ? '弹窗模型来源' : 'Popup provider',
             webModelUnavailable: isZh ? '当前账号不可用' : 'Unavailable for this account',

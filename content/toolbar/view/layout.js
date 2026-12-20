@@ -26,10 +26,12 @@
             const height = trigger.offsetHeight;
             const maxLeft = window.innerWidth - width - edge;
             const maxTop = window.innerHeight - height - edge;
-            let left = clamp(rect.right + gap, edge, maxLeft);
-            let top = rect.bottom + gap;
-            if (top > maxTop) top = rect.top - height - gap;
-            top = clamp(top, edge, maxTop);
+            const x = rect.backward ? rect.left - width - gap : rect.right + gap;
+            let left = clamp(x, edge, maxLeft);
+            const above = rect.top - height - gap;
+            const below = rect.bottom + gap;
+            const placeAbove = rect.backward ? above >= edge : below > maxTop;
+            const top = clamp(placeAbove ? above : below, edge, maxTop);
 
             // 在行尾空白处松开鼠标时，不让新出现的按钮直接触发悬停。
             if (
@@ -47,7 +49,7 @@
 
             trigger.style.left = `${left + window.scrollX}px`;
             trigger.style.top = `${top + window.scrollY}px`;
-            // 菜单翻转时也要避开末行；保存文档坐标，允许展开前滚动页面。
+            // 菜单翻转时也要避开选区端点所在行；保存文档坐标，允许展开前滚动页面。
             return {
                 left: left + window.scrollX,
                 width,

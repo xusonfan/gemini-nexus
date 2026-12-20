@@ -229,6 +229,46 @@
             gap: 2px;
             flex-shrink: 0;
         }
+        /* 标题栏较窄时优先保留语言选择和窗口操作。 */
+        .ask-window:not(.is-collapsed) .ask-header {
+            container-type: inline-size;
+        }
+        .ask-window:not(.is-collapsed) .header-actions {
+            max-width: calc(100% - 104px);
+        }
+        @container (max-width: 420px) {
+            .header-title-group:has(.translation-targets:not(.hidden)) .context-preview {
+                display: none;
+            }
+            .header-title-group .window-title {
+                flex-shrink: 1;
+            }
+            .ask-header .translation-targets {
+                flex-basis: 64px;
+                min-width: 60px;
+            }
+            .ask-header .translation-target-trigger {
+                padding-inline: 6px;
+                gap: 4px;
+            }
+        }
+        @container (max-width: 328px) {
+            .ask-window:not(.is-collapsed) .header-actions {
+                max-width: calc(100% - 72px);
+            }
+            .header-title-group:has(.translation-targets:not(.hidden)) .window-title {
+                display: none;
+            }
+        }
+        .header-actions .icon-btn {
+            flex-shrink: 0;
+        }
+        .header-actions .ask-provider-select {
+            min-width: 38px;
+        }
+        .header-actions .ask-model-select {
+            min-width: 0;
+        }
 
         /* Provider and model selectors share one compact pill */
         .model-picker {

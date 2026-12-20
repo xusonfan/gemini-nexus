@@ -430,13 +430,14 @@ describe('GeminiToolbarController model persistence', () => {
         const controller = new window.GeminiToolbarController();
         ui.setInputValue = vi.fn();
         const askInput = { focus: vi.fn(), value: 'My draft' };
-        ui.view = { elements: { askInput } };
+        ui.view = { elements: { askInput }, restoreWindow: vi.fn() };
         controller.showGlobalInput();
         ui.isWindowVisible.mockReturnValue(true);
         controller.lastSessionId = 'current';
         controller.showGlobalInput();
         expect(ui.showAskWindow).toHaveBeenCalledOnce();
         expect(controller.lastSessionId).toBe('current');
+        expect(ui.view.restoreWindow).toHaveBeenCalledBefore(askInput.focus);
         expect(askInput.focus).toHaveBeenCalledOnce();
         controller.showGlobalInput(true);
         expect(ui.showAskWindow).toHaveBeenCalledTimes(2);
@@ -759,6 +760,21 @@ describe('GeminiToolbarController model persistence', () => {
         controller.setCustomSelectionTools(tools);
 
         expect(ui.setCustomSelectionTools).toHaveBeenCalledWith(tools);
+    });
+
+    it('反向跨行划词从首个有效行定位圆点，问答仍使用完整选区', () => {
+        const controller = new window.GeminiToolbarController();
+        controller.setSelectionEnabled(true);
+        const rect = new DOMRect(20, 40, 500, 60);
+        const first = new DOMRect(195, 40, 325, 20);
+        const range = { getClientRects: () => [new DOMRect(), first, new DOMRect(20, 80, 75, 20)] };
+        const mousePoint = { x: 196, y: 48 };
+        controller.handleSelection({ text: '跨行选区', rect, range, mousePoint, backward: true });
+        expect(ui.show).toHaveBeenCalledWith(
+            { left: 195, top: 40, bottom: 60, backward: true },
+            mousePoint
+        );
+        expect(controller.lastRect).toBe(rect);
     });
 
     it('使用末行定位圆点，保留问答选区，点击或拖动不重置菜单', () => {

@@ -133,12 +133,12 @@
                     ? range.getBoundingClientRect()
                     : this.emptyRect();
 
-            return {
-                text,
-                range,
-                rect,
-                mousePoint,
-            };
+            // Range 始终按文档顺序排列，反向划词时实际松手的一端是起点。
+            const backward = selection.direction
+                ? selection.direction === 'backward'
+                : selection.focusNode === range.startContainer &&
+                  selection.focusOffset === range.startOffset;
+            return { text, range, rect, mousePoint, backward };
         }
 
         readInputSelection(mousePoint) {

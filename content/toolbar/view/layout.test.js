@@ -22,6 +22,28 @@ describe('GeminiViewLayout selection-anchored positioning', () => {
         return el;
     }
 
+    it('反向划词在起点左上放圆点，靠近左上角时翻到下方并避开鼠标', () => {
+        const trigger = createToolbar(20, 20);
+        const layout = window.GeminiViewLayout;
+        layout.positionSelectionTrigger(trigger, {
+            backward: true,
+            left: 100,
+            top: 80,
+            bottom: 100,
+        });
+        expect(trigger.style.left).toBe('78px');
+        expect(trigger.style.top).toBe('58px');
+
+        window.scrollY = 100;
+        layout.positionSelectionTrigger(
+            trigger,
+            { backward: true, left: 12, top: 5, bottom: 25 },
+            { x: 15, y: 28 }
+        );
+        expect(trigger.style.left).toBe('17px');
+        expect(trigger.style.top).toBe('127px');
+    });
+
     it('圆点避开鼠标落点，不跟随菜单拖动偏移', () => {
         const trigger = createToolbar(20, 20);
         const rect = new DOMRect(100, 200, 60, 20);

@@ -59,6 +59,27 @@ describe('SelectionObserver', () => {
         observer.disconnect();
     });
 
+    it('正反向选择同一段文字时保留真实方向，兼容没有 direction 的浏览器', () => {
+        const node = document.createTextNode('一段文字');
+        document.body.appendChild(node);
+        const selection = window.getSelection();
+        const observer = new window.GeminiSelectionObserver({});
+        try {
+            selection.setBaseAndExtent(node, 0, node, 4);
+            expect(observer.readSelection(null).backward).toBe(false);
+            selection.setBaseAndExtent(node, 4, node, 0);
+            expect(observer.readSelection(null)).toMatchObject({
+                text: '一段文字',
+                backward: true,
+            });
+            Object.defineProperty(selection, 'direction', { configurable: true, value: undefined });
+            expect(observer.readSelection(null).backward).toBe(true);
+        } finally {
+            delete selection.direction;
+            observer.disconnect();
+        }
+    });
+
     it('captures selected text from active text inputs', () => {
         const input = document.createElement('input');
         input.value = 'input selection';

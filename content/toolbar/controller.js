@@ -75,17 +75,23 @@
         return { left, top, right: left + width, bottom: top + height, width, height };
     }
 
-    function getSelectionEndRect({ range, rect, mousePoint }) {
-        // 多行选区的整体右边界可能离末行很远，跳过换行产生的空矩形。
-        const lines = range?.getClientRects?.();
-        for (let i = (lines?.length || 0) - 1; i >= 0; i--) {
-            if (lines[i].width > 0 && lines[i].height > 0) return lines[i];
-        }
+    function getSelectionEndRect({ range, rect, mousePoint, backward }) {
         // 输入框没有文本范围的坐标，优先使用选字时的落点。
         if (!range && mousePoint) {
             return { right: mousePoint.x, top: mousePoint.y, bottom: mousePoint.y };
         }
-        return rect;
+        // 从划词结束端开始找，跳过换行产生的空矩形。
+        const lines = range?.getClientRects?.();
+        const count = lines?.length || 0;
+        let end = rect;
+        for (let i = 0; i < count; i++) {
+            const line = lines[backward ? i : count - 1 - i];
+            if (line.width > 0 && line.height > 0) {
+                end = line;
+                break;
+            }
+        }
+        return backward ? { left: end.left, top: end.top, bottom: end.bottom, backward } : end;
     }
 
     function getSelectionSignature(data) {
@@ -600,6 +606,7 @@
             if (this.isGlobalInput && this.includePageContext === withPageContext) {
                 if (this.ui.isWindowOpening?.()) return;
                 if (this.ui.isWindowVisible()) {
+                    this.ui.view.restoreWindow();
                     this.ui.view.elements.askInput.focus();
                     return;
                 }
