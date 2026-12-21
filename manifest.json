@@ -104,6 +104,7 @@
                 "content/toolbar/view/image_preview.js",
                 "content/toolbar/view/translation_targets.js",
                 "content/toolbar/view/error_card.js",
+                "content/toolbar/view/window_state.js",
                 "content/toolbar/view/window.js",
                 "content/toolbar/view/dom.js",
                 "content/toolbar/view/index.js",

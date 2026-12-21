@@ -49,6 +49,7 @@ describe('WindowView', () => {
         await import('./image_preview.js');
         await import('./translation_targets.js');
         await import('./error_card.js');
+        await import('./window_state.js');
         await import('./window.js');
     });
 

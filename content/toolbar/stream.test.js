@@ -12,6 +12,7 @@ describe('Web quick-ask progress and recovery', () => {
         await import('./view/translation_targets.js');
         await import('./view/widget.js');
         await import('./view/error_card.js');
+        await import('./view/window_state.js');
         await import('./view/window.js');
         await import('./view/index.js');
         await import('./ui/translation_target_store.js');

@@ -261,6 +261,9 @@ describe('manifest content scripts', () => {
         const layoutIndex = listedFiles.indexOf('content/toolbar/view/layout.js');
 
         expect(layoutIndex).toBeGreaterThan(-1);
+        const stateIndex = listedFiles.indexOf('content/toolbar/view/window_state.js');
+        expect(stateIndex).toBeGreaterThan(layoutIndex);
+        expect(stateIndex).toBeLessThan(listedFiles.indexOf('content/toolbar/view/window.js'));
         expect(listedFiles).not.toContain('content/toolbar/view/utils.js');
         for (const dependentFile of [
             'content/toolbar/view/widget.js',
