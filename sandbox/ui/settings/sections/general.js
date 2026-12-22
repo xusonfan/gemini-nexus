@@ -2,6 +2,7 @@ import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_SIDE_PANEL_SCOPE,
+    normalizeSelectionClickAction,
 } from '../../../../shared/config/constants.js';
 import {
     MAX_CUSTOM_SELECTION_TOOLS,
@@ -27,6 +28,7 @@ function bindRadioGroup(radios, onChange) {
 export class GeneralSection {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
+        this.selectionClickAction = 'expand';
         this.queryElements();
         this.bindEvents();
     }
@@ -34,6 +36,7 @@ export class GeneralSection {
     queryElements() {
         this.elements = {
             textSelectionToggle: getSettingsElement(DOM_IDS.TEXT_SELECTION_TOGGLE),
+            selectionClickAction: getSettingsElement(DOM_IDS.SELECTION_CLICK_ACTION),
             textSelectionBlacklistInput: getSettingsElement(DOM_IDS.TEXT_SELECTION_BLACKLIST),
             imageToolsToggle: getSettingsElement(DOM_IDS.IMAGE_TOOLS_TOGGLE),
             explainPageContextToggle: getSettingsElement(DOM_IDS.EXPLAIN_PAGE_CONTEXT_TOGGLE),
@@ -95,7 +98,20 @@ export class GeneralSection {
     }
 
     bindToolActions() {
-        const { customSelectionToolAdd, customSelectionToolsList } = this.elements;
+        const { customSelectionToolAdd, customSelectionToolsList, selectionClickAction } =
+            this.elements;
+        selectionClickAction?.addEventListener('change', () => {
+            this.setSelectionClickAction(selectionClickAction.value);
+            this.callbacks.onSelectionClickActionChange?.(this.selectionClickAction);
+        });
+        customSelectionToolsList?.addEventListener('input', (event) => {
+            if (event.target.type !== 'checkbox') this.refreshSelectionClickOptions();
+        });
+        customSelectionToolsList?.addEventListener('change', (event) => {
+            if (!event.target.matches('.custom-selection-tool-enabled')) return;
+            const row = event.target.closest('.custom-selection-tool-row');
+            this.refreshSelectionClickOptions(event.target.checked ? null : row.dataset.toolId);
+        });
         customSelectionToolAdd?.addEventListener('click', () => {
             const name = this.addCustomSelectionToolRow({
                 id: createCustomSelectionToolId(),
@@ -112,6 +128,7 @@ export class GeneralSection {
             if (!row) return;
             const nextName = row.nextElementSibling?.querySelector('.custom-selection-tool-name');
             row.remove();
+            this.refreshSelectionClickOptions(row.dataset.toolId);
             this.updateToolLimit();
             (nextName || customSelectionToolAdd)?.focus();
         });
@@ -142,6 +159,27 @@ export class GeneralSection {
         }
     }
 
+    setSelectionClickAction(value) {
+        this.selectionClickAction = normalizeSelectionClickAction(value);
+        const select = this.elements.selectionClickAction;
+        if (!select) return;
+        // 工具列表可能晚于偏好到达。暂时显示默认项，不覆盖待恢复的工具 ID。
+        select.value = this.selectionClickAction;
+        if (!select.value) select.value = 'expand';
+    }
+
+    refreshSelectionClickOptions(removedId) {
+        const select = this.elements.selectionClickAction;
+        if (!select) return;
+        for (const option of select.querySelectorAll('option[value^="custom:"]')) option.remove();
+        for (const tool of normalizeCustomSelectionTools(this.getCustomSelectionTools())) {
+            if (tool.enabled) select.add(new Option(tool.name, `custom:${tool.id}`));
+        }
+        // 主动删除或停用工具时，回退值与工具草稿一起保存。
+        const reset = removedId && this.selectionClickAction === `custom:${removedId}`;
+        this.setSelectionClickAction(reset ? 'expand' : this.selectionClickAction);
+    }
+
     setCustomSelectionTools(tools) {
         this.renderCustomSelectionTools(normalizeCustomSelectionTools(tools));
     }
@@ -151,6 +189,7 @@ export class GeneralSection {
         if (!customSelectionToolsList) return;
         customSelectionToolsList.replaceChildren();
         for (const tool of tools) this.addCustomSelectionToolRow(tool);
+        this.refreshSelectionClickOptions();
         this.updateToolLimit();
     }
 
@@ -273,8 +312,15 @@ export class GeneralSection {
         const selectedScope =
             Array.from(sidePanelScopeRadios || []).find((radio) => radio.checked)?.value ||
             DEFAULT_SIDE_PANEL_SCOPE;
+        const customSelectionTools = this.getCustomSelectionTools(customSelectionToolsList);
+        const selectedTool = customSelectionTools.find(
+            (tool) => `custom:${tool.id}` === this.selectionClickAction
+        );
+        // 未填完的工具保存时会被过滤，不能留下指向该草稿的偏好。
+        const invalidDraft = selectedTool && !normalizeCustomSelectionTools([selectedTool]).length;
         return {
             textSelection: textSelectionToggle ? textSelectionToggle.checked : true,
+            selectionClickAction: invalidDraft ? 'expand' : this.selectionClickAction,
             textSelectionBlacklist: textSelectionBlacklistInput
                 ? textSelectionBlacklistInput.value
                 : '',
@@ -284,7 +330,7 @@ export class GeneralSection {
             generatedImageWatermarkRemoval: generatedImageWatermarkToggle
                 ? generatedImageWatermarkToggle.checked
                 : true,
-            customSelectionTools: this.getCustomSelectionTools(customSelectionToolsList),
+            customSelectionTools,
             accountIndices: accountIndicesInput ? accountIndicesInput.value : '0',
             sidebarBehavior: selectedSidebarBehavior,
             sidePanelScope: selectedScope,

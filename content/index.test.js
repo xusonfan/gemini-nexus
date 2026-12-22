@@ -13,6 +13,7 @@ async function installContentIndex(storageResult, options = {}) {
         setImageToolsEnabled: vi.fn(),
         setGeneratedImageWatermarkRemovalEnabled: vi.fn(),
         setCustomSelectionTools: vi.fn(),
+        setSelectionClickAction: vi.fn(),
     };
     const router = { init: vi.fn() };
     const shortcuts = { setController: vi.fn() };
@@ -240,6 +241,21 @@ describe('content index text selection blacklist', () => {
         expect(window.GeminiNexusOverlay).toHaveBeenCalledWith();
         expect(window.GeminiNexusSelectionOverlayInstance).toBe(overlay);
         expect(router.init).toHaveBeenCalledWith(controller, overlay);
+    });
+
+    it('初次读取划词圆点动作，只响应本地更新和删除', async () => {
+        const { controller, storageChanged } = await installContentIndex({
+            geminiSelectionClickAction: 'translate',
+        });
+        expect(chrome.storage.local.get.mock.calls[0][0]).toContain('geminiSelectionClickAction');
+        expect(controller.setSelectionClickAction).toHaveBeenCalledWith('translate');
+        const change = { geminiSelectionClickAction: { newValue: 'custom:formal' } };
+        storageChanged(change, 'sync');
+        expect(controller.setSelectionClickAction).toHaveBeenCalledOnce();
+        storageChanged(change, 'local');
+        expect(controller.setSelectionClickAction).toHaveBeenLastCalledWith('custom:formal');
+        storageChanged({ geminiSelectionClickAction: { oldValue: 'custom:formal' } }, 'local');
+        expect(controller.setSelectionClickAction).toHaveBeenLastCalledWith(undefined);
     });
 
     it('loads and hot-updates custom selection tools', async () => {

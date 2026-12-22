@@ -1,10 +1,11 @@
+import { normalizeSelectionClickAction } from '../config/constants.js';
 import {
     CONNECTION_STORAGE_KEYS,
     getConnectionProvider,
     isMcpServerConfig,
 } from '../settings/connection.js';
 import { DEDICATED_API_SECRET_STORAGE_KEYS } from '../settings/dedicated_providers.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../settings/selection_tools.js';
+import { SELECTION_TOOL_STORAGE_KEYS } from '../settings/selection_tools.js';
 
 const HISTORY_EXPORT_TYPE = 'GeminiNexus-History';
 const SETTINGS_EXPORT_TYPE = 'GeminiNexus-Settings';
@@ -18,7 +19,7 @@ export const SETTINGS_STORAGE_KEYS = [
     'geminiLanguage',
     'geminiTextSelectionEnabled',
     'geminiTextSelectionBlacklist',
-    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
+    ...SELECTION_TOOL_STORAGE_KEYS,
     'geminiImageToolsEnabled',
     'geminiImageToolsBlacklist',
     'geminiGeneratedImageWatermarkRemovalEnabled',
@@ -116,6 +117,7 @@ export function buildHistoryExportPayload(storageData = {}, exportedAt = new Dat
 
 function redactSettingValue(key, value) {
     if (key === 'geminiMcpServers') return redactMcpServers(value);
+    if (key === 'geminiSelectionClickAction') return normalizeSelectionClickAction(value);
     return cloneJsonSafe(value);
 }
 

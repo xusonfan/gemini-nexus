@@ -2,10 +2,14 @@ import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_SIDE_PANEL_SCOPE,
+    normalizeSelectionClickAction,
     normalizeShortcutDefaults,
 } from '../shared/config/constants.js';
 import { createConnectionSettingsPayload } from '../shared/settings/connection.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../shared/settings/selection_tools.js';
+import {
+    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
+    SELECTION_TOOL_STORAGE_KEYS,
+} from '../shared/settings/selection_tools.js';
 import { createSettingsStorageUpdate } from '../shared/settings/save_normalize.js';
 import {
     HISTORY_STORAGE_KEYS,
@@ -41,9 +45,28 @@ export class StandaloneSettingsBridge {
 
     init() {
         window.addEventListener('message', this.handleWindowMessage);
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local') return;
+            for (const key of SELECTION_TOOL_STORAGE_KEYS) {
+                if (!changes[key]) continue;
+                const value = changes[key].newValue;
+                if (this.pendingSelectionChanges) this.pendingSelectionChanges[key] = value;
+                else this.restoreSelectionSetting(key, value);
+            }
+        });
+    }
+
+    restoreSelectionSetting(key, value) {
+        if (key === CUSTOM_SELECTION_TOOLS_STORAGE_KEY) {
+            this.controller.updateCustomSelectionTools(value || []);
+        } else if (key === 'geminiSelectionClickAction') {
+            this.controller.updateSelectionClickAction(normalizeSelectionClickAction(value));
+        }
     }
 
     async restoreInitialState() {
+        // 初次读取或导入期间，其他窗口写入的新选择优先于旧快照。
+        this.pendingSelectionChanges = {};
         let localStorageData;
         try {
             localStorageData = await getLocalStorageData(SETTINGS_STORAGE_KEYS);
@@ -51,6 +74,8 @@ export class StandaloneSettingsBridge {
             console.warn('Unable to restore settings from extension storage:', error);
             localStorageData = {};
         }
+        Object.assign(localStorageData, this.pendingSelectionChanges);
+        this.pendingSelectionChanges = null;
         const shortcuts = normalizeShortcutDefaults(localStorageData.geminiShortcuts);
 
         this.controller.updateShortcuts(shortcuts);
@@ -64,9 +89,9 @@ export class StandaloneSettingsBridge {
         this.controller.updateTextSelectionBlacklist(
             localStorageData.geminiTextSelectionBlacklist || ''
         );
-        this.controller.updateCustomSelectionTools(
-            localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY] || []
-        );
+        for (const key of SELECTION_TOOL_STORAGE_KEYS) {
+            this.restoreSelectionSetting(key, localStorageData[key]);
+        }
         this.controller.updateImageTools(localStorageData.geminiImageToolsEnabled !== false);
         this.controller.updateImageToolsBlacklist(localStorageData.geminiImageToolsBlacklist || '');
         this.controller.updateGeneratedImageWatermarkRemoval(

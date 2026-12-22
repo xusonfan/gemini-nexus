@@ -981,5 +981,6 @@ describe('StateManager boot key coverage', () => {
 
         const requestedKeys = chrome.storage.local.get.mock.calls[0][0];
         expect(requestedKeys).toContain('geminiCustomSelectionTools');
+        expect(requestedKeys).toContain('geminiSelectionClickAction');
     });
 });

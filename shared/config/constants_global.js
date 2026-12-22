@@ -365,7 +365,28 @@
         );
     }
 
+    // 设置页与划词工具栏共用同一份按钮和动作映射，排除浮窗和图片菜单操作。
+    const SELECTION_TOOLBAR_ACTIONS = Object.freeze([
+        ['copySelection', 'copy_selection'],
+        ['ask', 'ask'],
+        ['grammar', 'grammar'],
+        ['translate', 'translate'],
+        ['explain', 'explain'],
+        ['summarize', 'summarize'],
+        ['generateImage', 'generate_image'],
+        ['readSelection', 'read_selection'],
+    ]);
+
+    function normalizeSelectionClickAction(value) {
+        if (typeof value !== 'string') return 'expand';
+        // 工具列表可能稍后才加载，执行时再按 ID 检查工具是否可用。
+        if (/^custom:[a-zA-Z0-9_-]+$/.test(value)) return value;
+        return SELECTION_TOOLBAR_ACTIONS.some(([, action]) => action === value) ? value : 'expand';
+    }
+
     globalThis.GeminiNexusConfig = Object.freeze({
+        SELECTION_TOOLBAR_ACTIONS,
+        normalizeSelectionClickAction,
         DEFAULT_SHORTCUTS,
         normalizeShortcutDefaults,
         normalizeContextRecentTurns,

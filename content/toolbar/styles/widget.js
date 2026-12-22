@@ -31,6 +31,20 @@
             box-shadow: 0 0 0 1px var(--gnx-toolbar-bg), 0 0 0 5px var(--gnx-primary-ring);
         }
 
+        .selection-trigger[data-copy]::before {
+            content: '✓';
+            width: 16px;
+            height: 16px;
+            font: bold 12px/16px system-ui, sans-serif;
+            text-align: center;
+            background: var(--gnx-primary);
+            color: var(--gnx-toolbar-bg);
+        }
+        .selection-trigger[data-copy="error"]::before {
+            content: '!';
+            background: var(--gnx-error);
+        }
+
         /* Toolbar Styles — token-driven, follows prefers-color-scheme */
         .toolbar {
             position: absolute;

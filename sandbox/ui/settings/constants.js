@@ -9,6 +9,7 @@ export const DOM_IDS = {
     TAB_TITLE: 'settings-tab-title',
 
     TEXT_SELECTION_TOGGLE: 'text-selection-toggle',
+    SELECTION_CLICK_ACTION: 'selection-click-action',
     TEXT_SELECTION_BLACKLIST: 'text-selection-blacklist',
     IMAGE_TOOLS_TOGGLE: 'image-tools-toggle',
     IMAGE_TOOLS_BLACKLIST: 'image-tools-blacklist',

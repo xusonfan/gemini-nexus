@@ -80,6 +80,18 @@ describe('SelectionObserver', () => {
         }
     });
 
+    it('密码框选区不触发划词圆点', () => {
+        const input = document.createElement('input');
+        input.type = 'password';
+        input.value = 'test';
+        document.body.appendChild(input);
+        input.focus();
+        input.select();
+        const observer = new window.GeminiSelectionObserver({});
+        expect(observer.readSelection(null)).toBeNull();
+        observer.disconnect();
+    });
+
     it('captures selected text from active text inputs', () => {
         const input = document.createElement('input');
         input.value = 'input selection';

@@ -99,6 +99,7 @@
             ask: isZh ? '询问' : 'Ask Gemini',
             copy: isZh ? '复制' : 'Copy',
             copied: isZh ? '已复制' : 'Copied',
+            copyFailed: isZh ? '复制失败' : 'Copy failed',
             error: isZh ? '错误' : 'Error',
             captureHint: isZh
                 ? '拖拽框选区域 / 单击任意处取消'
@@ -192,7 +193,7 @@
                     : 'Could not read this image. Try opening the original image or choose another one.',
             },
 
-            selectionTools: isZh ? '划词工具' : 'Selection tools',
+            selectionTools: isZh ? '展开划词工具栏' : 'Expand selection toolbar',
             aiTools: isZh ? 'AI 工具' : 'AI Tools',
             chatWithImage: isZh ? '带图片聊天' : 'Chat with image',
             describeImage: isZh ? '描述图片' : 'Describe image',

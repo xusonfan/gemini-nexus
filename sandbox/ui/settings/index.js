@@ -38,6 +38,7 @@ import {
     DEFAULT_SHORTCUTS,
     DEFAULT_SIDE_PANEL_SCOPE,
     normalizeContextRecentTurns,
+    normalizeSelectionClickAction,
     normalizeShortcutDefaults,
 } from '../../../shared/config/constants.js';
 import { changedRowIds, mergeSettingsRows } from '../../../shared/settings/save_normalize.js';
@@ -63,6 +64,7 @@ export class SettingsController {
         this.textSelectionEnabled = true;
         this.textSelectionBlacklist = '';
         this.customSelectionTools = [];
+        this.selectionClickAction = 'expand';
         this.imageToolsEnabled = true;
         this.imageToolsBlacklist = '';
         this.generatedImageWatermarkRemovalEnabled = true;
@@ -121,6 +123,7 @@ export class SettingsController {
             },
 
             onTextSelectionChange: (value) => this.savePreference('textSelectionEnabled', value),
+            onSelectionClickActionChange: (value) => this.setSelectionClickAction(value),
             onImageToolsChange: (value) => this.savePreference('imageToolsEnabled', value),
             onImageToolsBlacklistChange: (value) =>
                 this.savePreference('imageToolsBlacklist', value),
@@ -160,6 +163,7 @@ export class SettingsController {
         this.refreshToggles();
         this.view.setTextSelectionBlacklist(this.textSelectionBlacklist);
         this.view.setCustomSelectionTools(this.customSelectionTools);
+        this.view.general.setSelectionClickAction(this.selectionClickAction);
         this.view.setAccountIndices(this.accountIndices);
         this.view.setSidebarBehavior(this.sidebarBehavior);
         this.view.setSidePanelScope(this.sidePanelScope);
@@ -243,6 +247,7 @@ export class SettingsController {
             pendingModel: this.review.target,
             unconfirmedPreferences: this.unconfirmedPreferences,
         });
+        const previousClickAction = this.selectionClickAction;
         const save = saveSettingsToStorage(changes);
         this.pendingSave = save;
         const saved = await save;
@@ -251,6 +256,12 @@ export class SettingsController {
         if (!saved) return false;
 
         this.unconfirmedPreferences.clear();
+        if (
+            changes.changedKeys.includes('geminiSelectionClickAction') &&
+            this.selectionClickAction === previousClickAction
+        ) {
+            this.selectionClickAction = changes.general.selectionClickAction;
+        }
         this.applySavedSettings(changes, previous, formData.connection);
         return true;
     }
@@ -284,6 +295,7 @@ export class SettingsController {
         this.review.reset();
         this.view.setAccountIndices(this.accountIndices);
         this.view.setCustomSelectionTools(this.customSelectionTools);
+        this.view.general.setSelectionClickAction(this.selectionClickAction);
         this.callbacks.onSettingsChanged?.(this.connectionData, {
             providerChanged: previousConnection.provider !== this.connectionData.provider,
         });
@@ -414,6 +426,28 @@ export class SettingsController {
         const editing = this.connectionBaseline && input?.value !== this.textSelectionBlacklist;
         this.textSelectionBlacklist = value || '';
         if (!editing) this.view.setTextSelectionBlacklist(this.textSelectionBlacklist);
+    }
+
+    setSelectionClickAction(value) {
+        const action = normalizeSelectionClickAction(value);
+        // 新增或刚启用的工具仍是草稿，必须与工具一起保存。
+        if (
+            action.startsWith('custom:') &&
+            !this.customSelectionTools.some(
+                (tool) => tool.enabled && `custom:${tool.id}` === action
+            )
+        ) {
+            return;
+        }
+        return this.savePreference('selectionClickAction', action);
+    }
+
+    updateSelectionClickAction(value) {
+        const action = normalizeSelectionClickAction(value);
+        // 工具编辑可能已改变表单选择。异步恢复只更新基线，不能盖掉草稿。
+        const editing = this.view.general.selectionClickAction !== this.selectionClickAction;
+        if (!this.restorePreference('selectionClickAction', action) || editing) return;
+        this.view.general.setSelectionClickAction(action);
     }
 
     updateCustomSelectionTools(tools) {

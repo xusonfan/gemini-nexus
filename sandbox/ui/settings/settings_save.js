@@ -2,6 +2,7 @@ import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_SHORTCUTS,
     normalizeContextRecentTurns,
+    normalizeSelectionClickAction,
     DEFAULT_MCP_TRANSPORT,
     DEFAULT_OFFICIAL_MODELS,
     DEFAULT_OPENAI_MODEL,
@@ -155,6 +156,9 @@ function findSettingsChanges(baseline, values, unconfirmedPreferences) {
 export function buildSettingsSave(formData, current) {
     const general = {
         ...buildGeneralSettingsForSave(formData),
+        selectionClickAction: normalizeSelectionClickAction(
+            formData.selectionClickAction ?? current.general.selectionClickAction
+        ),
         theme: current.general.theme,
         language: current.general.language,
     };

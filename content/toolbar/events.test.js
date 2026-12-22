@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 
 async function installEvents() {
+    await import('../../shared/config/constants_global.js');
     await import('./events.js');
 }
 

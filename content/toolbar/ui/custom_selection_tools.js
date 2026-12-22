@@ -23,7 +23,12 @@
 
         getEnabledTools() {
             return this.tools.filter(
-                (tool) => tool?.enabled !== false && tool?.name && tool?.prompt
+                (tool) =>
+                    tool?.enabled !== false &&
+                    typeof tool?.name === 'string' &&
+                    tool.name.trim() &&
+                    typeof tool.prompt === 'string' &&
+                    tool.prompt.trim()
             );
         }
 

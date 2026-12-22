@@ -139,6 +139,18 @@
                 visualLeft = clamp(visualLeft, edgePadding, viewportWidth - width - edgePadding);
                 visualTop = clamp(visualTop, edgePadding, viewportHeight - height - edgePadding);
 
+                // 记忆的拖动偏移可能让菜单恰好盖住圆点，冲突时恢复默认纵向位置。
+                const trigger = options.trigger?.getBoundingClientRect();
+                if (
+                    trigger &&
+                    visualLeft < trigger.right &&
+                    visualLeft + width > trigger.left &&
+                    visualTop < trigger.bottom &&
+                    visualTop + height > trigger.top
+                ) {
+                    visualTop = base.top;
+                }
+
                 if (!isLargerWindow) {
                     element.classList.remove('placed-top', 'placed-bottom');
                     element.classList.add(

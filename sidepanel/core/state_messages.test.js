@@ -48,6 +48,21 @@ describe('Web model lock changes', () => {
 });
 
 describe('createInitialRestoreMessages custom selection tools', () => {
+    it('初始化和跨窗口恢复使用同一单击动作，清除后回退为展开', () => {
+        const stored = { geminiSelectionClickAction: 'custom:formal' };
+        const action = 'RESTORE_SELECTION_CLICK_ACTION';
+        const keys = ['geminiSelectionClickAction'];
+        const initial = findMessage(bootMessages(stored), action);
+        expect(initial).toEqual({ action, payload: 'custom:formal' });
+        expect(createLocalStorageRestoreMessages(stored, keys)).toEqual([initial]);
+        expect(createLocalStorageRestoreMessages({}, keys)).toEqual([
+            { action, payload: 'expand' },
+        ]);
+        expect(
+            createLocalStorageRestoreMessages(stored, [CUSTOM_SELECTION_TOOLS_STORAGE_KEY])
+        ).toEqual([{ action: 'RESTORE_CUSTOM_SELECTION_TOOLS', payload: [] }]);
+    });
+
     it('restores stored custom tools on first paint', () => {
         const tools = [{ id: 'a', name: 'Summarize', prompt: 'Summarize {text}' }];
         const messages = bootMessages({ [CUSTOM_SELECTION_TOOLS_STORAGE_KEY]: tools });

@@ -24,6 +24,7 @@ function createController() {
         updateTextSelection: vi.fn(),
         updateTextSelectionBlacklist: vi.fn(),
         updateCustomSelectionTools: vi.fn(),
+        updateSelectionClickAction: vi.fn(),
         updateImageTools: vi.fn(),
         updateImageToolsBlacklist: vi.fn(),
         updateGeneratedImageWatermarkRemoval: vi.fn(),
@@ -58,12 +59,14 @@ describe('StandaloneSettingsBridge', () => {
                 ),
             },
             storage: {
+                onChanged: { addListener: vi.fn() },
                 local: {
                     get: vi.fn((keys, callback) =>
                         callback({
                             geminiShortcuts: { quickAsk: 'Alt+Q' },
                             geminiTextSelectionEnabled: false,
                             geminiTextSelectionBlacklist: 'github.com',
+                            geminiSelectionClickAction: 'custom:formal',
                             geminiCustomSelectionTools: [
                                 {
                                     id: 'formal',
@@ -185,6 +188,7 @@ describe('StandaloneSettingsBridge', () => {
         );
         expect(controller.updateTextSelection).toHaveBeenCalledWith(false);
         expect(controller.updateTextSelectionBlacklist).toHaveBeenCalledWith('github.com');
+        expect(controller.updateSelectionClickAction).toHaveBeenCalledWith('custom:formal');
         expect(controller.updateCustomSelectionTools).toHaveBeenCalledWith([
             {
                 id: 'formal',
@@ -209,6 +213,52 @@ describe('StandaloneSettingsBridge', () => {
             })
         );
         expect(controller.refreshGithubMetadata).toHaveBeenCalled();
+    });
+
+    it('独立设置页合并初始化期间的更新，并仅同步本地存储中变动的划词项', async () => {
+        const controller = createController();
+        const bridge = new StandaloneSettingsBridge(controller);
+        bridge.init();
+        try {
+            const [changed] = chrome.storage.onChanged.addListener.mock.lastCall;
+            const restore = bridge.restoreInitialState();
+            changed({ geminiSelectionClickAction: { newValue: 'expand' } }, 'local');
+            await restore;
+            expect(controller.updateSelectionClickAction).toHaveBeenLastCalledWith('expand');
+            changed({ geminiSelectionClickAction: { newValue: 'custom:formal' } }, 'session');
+            changed({ geminiCustomSelectionTools: { newValue: [] } }, 'local');
+            expect(controller.updateCustomSelectionTools).toHaveBeenLastCalledWith([]);
+            expect(controller.updateSelectionClickAction).toHaveBeenCalledOnce();
+            changed({ geminiSelectionClickAction: { newValue: 'custom:formal' } }, 'local');
+            expect(controller.updateSelectionClickAction).toHaveBeenLastCalledWith('custom:formal');
+            changed({ geminiSelectionClickAction: { oldValue: 'custom:formal' } }, 'local');
+            expect(controller.updateSelectionClickAction).toHaveBeenLastCalledWith('expand');
+        } finally {
+            window.removeEventListener('message', bridge.handleWindowMessage);
+        }
+    });
+
+    it.each([
+        ['custom:formal', 'custom:formal'],
+        ['translate', 'translate'],
+        ['invalid', 'expand'],
+    ])('单独保存划词单击动作 %s 不依赖表单中的工具列表', async (action, expected) => {
+        const bridge = new StandaloneSettingsBridge(createController());
+        const reply = { postMessage: vi.fn(), close: vi.fn() };
+        chrome.storage.local.set.mockResolvedValueOnce();
+        const payload = {
+            reply,
+            general: { selectionClickAction: action },
+            changedKeys: ['geminiSelectionClickAction'],
+        };
+        await bridge.handleWindowMessage({
+            source: window,
+            data: { action: 'SAVE_SETTINGS_FORM', payload },
+        });
+        expect(chrome.storage.local.set.mock.lastCall[0]).toEqual({
+            geminiSelectionClickAction: expected,
+        });
+        expect(reply.postMessage).toHaveBeenCalledWith(true);
     });
 
     it('restores default settings when extension storage cannot be read on startup', async () => {

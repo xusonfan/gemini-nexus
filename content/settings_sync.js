@@ -3,6 +3,7 @@
         'geminiTextSelectionEnabled',
         'geminiTextSelectionBlacklist',
         'geminiCustomSelectionTools',
+        'geminiSelectionClickAction',
         'geminiImageToolsEnabled',
         'geminiImageToolsBlacklist',
         'geminiGeneratedImageWatermarkRemovalEnabled',
@@ -36,6 +37,7 @@
                 ? result.geminiCustomSelectionTools
                 : []
         );
+        toolbar?.setSelectionClickAction?.(result.geminiSelectionClickAction);
         toolbar?.setExplainPageContextEnabled?.(result.geminiExplainPageContextEnabled !== false);
     }
 
@@ -122,6 +124,10 @@
                         ? changes.geminiCustomSelectionTools.newValue
                         : []
                 );
+            }
+
+            if (changes.geminiSelectionClickAction) {
+                toolbar?.setSelectionClickAction?.(changes.geminiSelectionClickAction.newValue);
             }
 
             if (changes.geminiExplainPageContextEnabled) {

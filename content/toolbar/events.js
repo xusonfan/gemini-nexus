@@ -1,14 +1,5 @@
 (function () {
-    const TOOLBAR_ACTIONS = [
-        ['copySelection', 'copy_selection'],
-        ['ask', 'ask'],
-        ['grammar', 'grammar'],
-        ['translate', 'translate'],
-        ['explain', 'explain'],
-        ['summarize', 'summarize'],
-        ['generateImage', 'generate_image'],
-        ['readSelection', 'read_selection'],
-    ];
+    const { SELECTION_TOOLBAR_ACTIONS } = globalThis.GeminiNexusConfig;
 
     const IMAGE_MENU_ACTIONS = [
         ['imageChat', 'image_chat'],
@@ -53,7 +44,7 @@
                 translationTargetTrigger,
             } = elements;
 
-            TOOLBAR_ACTIONS.forEach(([buttonName, actionName]) => {
+            SELECTION_TOOLBAR_ACTIONS.forEach(([buttonName, actionName]) => {
                 this._bindTrigger(buttons[buttonName], 'mousedown', actionName);
             });
 

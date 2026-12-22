@@ -1,4 +1,7 @@
+import { SELECTION_TOOLBAR_ACTIONS } from '../../../../shared/config/constants.js';
 import { createSettingsHelpButton } from './help_button.js';
+
+const selectionActions = Object.fromEntries(SELECTION_TOOLBAR_ACTIONS);
 
 export const GeneralSettingsTemplate = `
     <div class="setting-group">
@@ -8,6 +11,21 @@ export const GeneralSettingsTemplate = `
                     <h5><label for="text-selection-toggle" data-i18n="textSelection">Text Selection Toolbar</label>${createSettingsHelpButton('textSelectionDesc')}</h5>
                 </div>
                 <input type="checkbox" id="text-selection-toggle" class="setting-toggle">
+            </div>
+
+            <div class="setting-field settings-section-offset">
+                <span class="setting-field-label"><label for="selection-click-action" data-i18n="selectionClickAction">When you click the dot</label>${createSettingsHelpButton('selectionClickActionDesc')}</span>
+                <select id="selection-click-action" class="settings-input settings-select">
+                    <option value="expand" data-i18n="selectionExpand">Expand toolbar</option>
+                    <option value="${selectionActions.copySelection}" data-i18n="copy">Copy</option>
+                    <option value="${selectionActions.ask}" data-i18n="ask">Ask AI</option>
+                    <option value="${selectionActions.grammar}" data-i18n="grammar">Fix Grammar</option>
+                    <option value="${selectionActions.translate}" data-i18n="translate">Translate</option>
+                    <option value="${selectionActions.explain}" data-i18n="explain">Explain</option>
+                    <option value="${selectionActions.summarize}" data-i18n="summarize">Summarize</option>
+                    <option value="${selectionActions.generateImage}" data-i18n="generateImage">Generate image</option>
+                    <option value="${selectionActions.readSelection}" data-i18n="readSelection">Read selection aloud</option>
+                </select>
             </div>
 
             <div class="settings-section-offset">

@@ -299,6 +299,10 @@
             this.ui.setCustomSelectionTools?.(Array.isArray(tools) ? tools : []);
         }
 
+        setSelectionClickAction(value) {
+            this.ui.setSelectionClickAction(value);
+        }
+
         setExplainPageContextEnabled(enabled) {
             this.explainPageContextEnabled = enabled !== false;
         }

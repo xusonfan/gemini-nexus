@@ -2,12 +2,16 @@ import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_SIDE_PANEL_SCOPE,
+    normalizeSelectionClickAction,
 } from '../../shared/config/constants.js';
 import {
     CONNECTION_STORAGE_KEYS,
     createConnectionSettingsPayload,
 } from '../../shared/settings/connection.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
+import {
+    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
+    SELECTION_TOOL_STORAGE_KEYS,
+} from '../../shared/settings/selection_tools.js';
 import { getWebModelLocks, WEB_AVAILABILITY_KEYS } from '../../shared/models/web_models.js';
 
 const CONNECTION_STORAGE_KEY_SET = new Set(CONNECTION_STORAGE_KEYS);
@@ -78,12 +82,7 @@ export function createInitialRestoreMessages(localStorageData, { theme, language
                 action: 'RESTORE_TEXT_SELECTION_BLACKLIST',
                 payload: localStorageData.geminiTextSelectionBlacklist || '',
             },
-            {
-                action: 'RESTORE_CUSTOM_SELECTION_TOOLS',
-                payload: Array.isArray(localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY])
-                    ? localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY]
-                    : [],
-            },
+            ...createLocalStorageRestoreMessages(localStorageData, SELECTION_TOOL_STORAGE_KEYS),
             {
                 action: 'RESTORE_IMAGE_TOOLS',
                 payload: localStorageData.geminiImageToolsEnabled !== false,
@@ -192,9 +191,17 @@ export function createLocalStorageRestoreMessages(localStorageData, changedKeys)
     }
 
     if (hasChanged(CUSTOM_SELECTION_TOOLS_STORAGE_KEY)) {
+        const tools = localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY];
         messages.push({
             action: 'RESTORE_CUSTOM_SELECTION_TOOLS',
-            payload: localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY] || [],
+            payload: Array.isArray(tools) ? tools : [],
+        });
+    }
+
+    if (hasChanged('geminiSelectionClickAction')) {
+        messages.push({
+            action: 'RESTORE_SELECTION_CLICK_ACTION',
+            payload: normalizeSelectionClickAction(localStorageData.geminiSelectionClickAction),
         });
     }
 

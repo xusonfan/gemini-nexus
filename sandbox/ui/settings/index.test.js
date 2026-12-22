@@ -404,6 +404,80 @@ describe('SettingsController', () => {
         controller.close();
     });
 
+    it('异步加载工具前保留自定义单击动作，保存其他字段时不重写选择', async () => {
+        const controller = new SettingsController();
+        controller.updateSelectionClickAction('custom:formal');
+        controller.open();
+        expect(controller.view.getFormData().selectionClickAction).toBe('custom:formal');
+        controller.updateCustomSelectionTools([{ id: 'formal', name: '润色', prompt: '正式语气' }]);
+        const select = document.getElementById('selection-click-action');
+        expect(select.value).toBe('custom:formal');
+        document.getElementById('account-indices-input').value = '2';
+        const save = controller.view.handleSave();
+        controller.updateSelectionClickAction('translate');
+        await save;
+        expect(select.value).toBe('translate');
+        expect(saveSettingsToStorage.mock.lastCall[0].changedKeys).toEqual([
+            'geminiAccountIndices',
+        ]);
+        expect(savePreferenceToStorage).not.toHaveBeenCalled();
+        controller.close();
+    });
+
+    it('即时保存已有工具的单击动作，失败后手动保存重试', async () => {
+        const controller = new SettingsController();
+        controller.updateCustomSelectionTools([{ id: 'formal', name: '润色', prompt: '正式语气' }]);
+        controller.open();
+        const select = document.getElementById('selection-click-action');
+        savePreferenceToStorage.mockResolvedValueOnce(false);
+        select.value = 'custom:formal';
+        select.dispatchEvent(new Event('change'));
+        expect(savePreferenceToStorage).toHaveBeenCalledWith(
+            'geminiSelectionClickAction',
+            'selectionClickAction',
+            'custom:formal'
+        );
+        controller.updateSelectionClickAction('expand');
+        expect(select.value).toBe('custom:formal');
+        await controller.view.handleSave();
+        expect(saveSettingsToStorage.mock.lastCall[0].changedKeys).toEqual([
+            'geminiSelectionClickAction',
+        ]);
+        controller.close();
+    });
+
+    it('刚启用的工具和单击动作一起保存，异步恢复不覆盖选择', async () => {
+        const controller = new SettingsController();
+        const tools = [{ id: 'formal', name: '润色', prompt: '正式语气', enabled: false }];
+        controller.updateSelectionClickAction('translate');
+        controller.updateCustomSelectionTools(tools);
+        controller.open();
+        document.querySelector('.custom-selection-tool-enabled').click();
+        const select = document.getElementById('selection-click-action');
+        select.value = 'custom:formal';
+        select.dispatchEvent(new Event('change'));
+        controller.updateCustomSelectionTools(tools);
+        controller.updateSelectionClickAction('expand');
+        expect(select.value).toBe('custom:formal');
+        expect(savePreferenceToStorage).not.toHaveBeenCalled();
+        await controller.view.handleSave();
+        expect(saveSettingsToStorage.mock.lastCall[0]).toMatchObject({
+            changedKeys: ['geminiCustomSelectionTools', 'geminiSelectionClickAction'],
+            general: { selectionClickAction: 'custom:formal' },
+        });
+        controller.close();
+        controller.open();
+        expect(select.value).toBe('custom:formal');
+        document.querySelector('.custom-selection-tool-remove').click();
+        expect(savePreferenceToStorage).not.toHaveBeenCalled();
+        await controller.view.handleSave();
+        expect(saveSettingsToStorage.mock.lastCall[0]).toMatchObject({
+            changedKeys: ['geminiCustomSelectionTools', 'geminiSelectionClickAction'],
+            general: { selectionClickAction: 'expand' },
+        });
+        controller.close();
+    });
+
     it('preserves a half-written new tool during an external restore', () => {
         const controller = new SettingsController();
         controller.open();

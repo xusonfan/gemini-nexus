@@ -31,6 +31,17 @@ describe('data management helpers', () => {
         });
     });
 
+    it('保留划词单击动作，非法动作回退为展开，旧备份不覆盖现有选择', () => {
+        const settings = { geminiSelectionClickAction: 'custom:formal' };
+        const backup = buildSettingsExportPayload(settings);
+        expect(buildSettingsImportStorageUpdate(backup)).toEqual(settings);
+        backup.settings.geminiSelectionClickAction = 'custom:';
+        expect(buildSettingsImportStorageUpdate(backup)).toEqual({
+            geminiSelectionClickAction: 'expand',
+        });
+        expect(buildSettingsImportStorageUpdate(buildSettingsExportPayload({}))).toEqual({});
+    });
+
     it('redacts API keys and sensitive MCP headers from settings exports', () => {
         const payload = buildSettingsExportPayload({
             geminiApiKey: 'gemini-key',

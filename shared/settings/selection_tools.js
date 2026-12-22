@@ -1,4 +1,8 @@
 export const CUSTOM_SELECTION_TOOLS_STORAGE_KEY = 'geminiCustomSelectionTools';
+export const SELECTION_TOOL_STORAGE_KEYS = [
+    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
+    'geminiSelectionClickAction',
+];
 export const MAX_CUSTOM_SELECTION_TOOLS = 12;
 
 function normalizeToolId(id, index) {

@@ -87,17 +87,24 @@
 
             const selectionPoint = mousePoint ?? this.controller.lastMousePoint;
             switch (actionType) {
-                case 'copy_selection':
-                    if (this.controller.currentSelection) {
-                        navigator.clipboard
-                            .writeText(this.controller.currentSelection)
-                            .then(() => this.ui.showCopySelectionFeedback(true))
-                            .catch((clipboardError) => {
-                                console.error('Failed to copy text:', clipboardError);
-                                this.ui.showCopySelectionFeedback(false);
-                            });
+                case 'copy_selection': {
+                    const selection = this.controller.currentSelection;
+                    if (!selection) return;
+                    let copied = false;
+                    try {
+                        await navigator.clipboard.writeText(selection);
+                        copied = true;
+                    } catch (error) {
+                        console.error('Failed to copy text:', error);
+                    }
+                    if (
+                        sequence === this.actionSequence &&
+                        selection === this.controller.currentSelection
+                    ) {
+                        this.ui.showCopySelectionFeedback(copied);
                     }
                     break;
+                }
 
                 case 'ask':
                     if (this.controller.currentSelection) {

@@ -118,7 +118,10 @@
         }
 
         readSelection(mousePoint) {
-            const inputSelection = this.readInputSelection(mousePoint);
+            const activeElement = this.getActiveElement();
+            // 密码框不提供划词操作，避免单击圆点把密码作为普通选文发送。
+            if (activeElement?.type === 'password') return null;
+            const inputSelection = this.readInputSelection(mousePoint, activeElement);
             if (inputSelection) return inputSelection;
 
             const selection = window.getSelection();
@@ -141,8 +144,7 @@
             return { text, range, rect, mousePoint, backward };
         }
 
-        readInputSelection(mousePoint) {
-            const element = this.getActiveElement();
+        readInputSelection(mousePoint, element) {
             if (!this.isTextInput(element)) return null;
 
             const start = element.selectionStart;
@@ -182,15 +184,7 @@
                 // contenteditable elements are handled via window.getSelection path
                 return false;
             }
-            const allowedInputTypes = new Set([
-                'text',
-                'search',
-                'url',
-                'tel',
-                'password',
-                'number',
-                'email',
-            ]);
+            const allowedInputTypes = new Set(['text', 'search', 'url', 'tel', 'number', 'email']);
             const type = String(element.type || 'text').toLowerCase();
             return allowedInputTypes.has(type);
         }

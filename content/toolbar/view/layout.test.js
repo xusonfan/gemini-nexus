@@ -69,6 +69,18 @@ describe('GeminiViewLayout selection-anchored positioning', () => {
         expect(toolbar.style.top).toBe('680px');
     });
 
+    it('记忆的拖动偏移不遮挡下一次划词的圆点', () => {
+        const toolbar = createToolbar(200, 40);
+        const trigger = createToolbar(20, 20);
+        const layout = window.GeminiViewLayout;
+        const anchor = layout.positionSelectionTrigger(trigger, new DOMRect(100, 200, 60, 20));
+        trigger.getBoundingClientRect = () => new DOMRect(162, 222, 20, 20);
+        layout.rememberOffsetFromDrag(anchor, 135, 220, 200, 40);
+        layout.positionElement(toolbar, anchor, false, null, { anchorMode: 'selection', trigger });
+        expect(toolbar.style.top).toBe('250px');
+        expect(toolbar.style.left).toBe('135px');
+    });
+
     it('centers horizontally on the selection and places below it', () => {
         const el = createToolbar(200, 40);
         // Selection at x=400..600 (center 500), bottom=300

@@ -858,7 +858,10 @@ describe('MessageBridge model persistence', () => {
         ]);
 
         chrome.storage.local.get.mockImplementation((keys, callback) =>
-            callback({ geminiCustomSelectionTools: tools })
+            callback({
+                geminiCustomSelectionTools: tools,
+                geminiSelectionClickAction: 'custom:formal',
+            })
         );
 
         bridge.handleWindowMessage({
@@ -869,12 +872,16 @@ describe('MessageBridge model persistence', () => {
         });
 
         expect(chrome.storage.local.get).toHaveBeenCalledWith(
-            ['geminiCustomSelectionTools'],
+            ['geminiCustomSelectionTools', 'geminiSelectionClickAction'],
             expect.any(Function)
         );
         expect(frame.postMessage).toHaveBeenCalledWith({
             action: 'RESTORE_CUSTOM_SELECTION_TOOLS',
             payload: tools,
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_SELECTION_CLICK_ACTION',
+            payload: 'custom:formal',
         });
     });
 

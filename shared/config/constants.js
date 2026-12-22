@@ -11,6 +11,8 @@
 import './constants_global.js';
 
 export const {
+    SELECTION_TOOLBAR_ACTIONS,
+    normalizeSelectionClickAction,
     DEFAULT_SHORTCUTS,
     normalizeShortcutDefaults,
     normalizeContextRecentTurns,

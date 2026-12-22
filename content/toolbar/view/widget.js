@@ -61,6 +61,7 @@
             const { selectionTrigger, toolbar } = this.elements;
             if (!selectionTrigger || !toolbar) return;
 
+            this.defaultLabel = selectionTrigger.getAttribute('aria-label');
             selectionTrigger.addEventListener('pointerenter', (event) => {
                 clearTimeout(this.hoverTimer);
                 if (event.pointerType === 'touch' || this.expanded) return;
@@ -68,11 +69,19 @@
             });
             selectionTrigger.addEventListener('mousedown', (event) => {
                 // 保留网页选区和输入框焦点，让复制、替换等操作仍作用于原文。
+                clearTimeout(this.hoverTimer);
                 event.preventDefault();
                 event.stopPropagation();
             });
             selectionTrigger.addEventListener('click', (event) => {
                 event.stopPropagation();
+                if (!this.anchor) return;
+                if (this.quickAction) {
+                    this.keepOpen = false;
+                    this.setExpanded(false);
+                    this.quickAction(event);
+                    return;
+                }
                 this.keepOpen = true;
                 this.setExpanded(true);
             });
@@ -80,6 +89,15 @@
             for (const element of [selectionTrigger, toolbar]) {
                 element.addEventListener('pointerleave', () => this.scheduleCollapse());
             }
+        }
+
+        setQuickAction(label, handler) {
+            this.quickAction = handler;
+            this.actionLabel = label || this.defaultLabel;
+            const { selectionTrigger } = this.elements;
+            delete selectionTrigger.dataset.copy;
+            selectionTrigger.title = this.actionLabel;
+            selectionTrigger.setAttribute('aria-label', this.actionLabel);
         }
 
         scheduleCollapse() {
@@ -116,6 +134,7 @@
             if (expanded) {
                 Layout.positionElement(toolbar, this.getToolbarAnchor(), false, null, {
                     anchorMode: 'selection',
+                    trigger: selectionTrigger,
                 });
             }
             this.expanded = expanded;
@@ -160,8 +179,19 @@
         }
 
         toggleCopySelectionIcon(success) {
-            const copySelectionButton = this.elements.buttons.copySelection;
+            const { selectionTrigger, buttons } = this.elements;
+            const copySelectionButton = buttons.copySelection;
             if (!copySelectionButton) return;
+            if (success === null) {
+                delete selectionTrigger.dataset.copy;
+                selectionTrigger.title = this.actionLabel;
+                selectionTrigger.setAttribute('aria-label', this.actionLabel);
+            } else if (!this.expanded) {
+                const strings = window.GeminiToolbarStrings;
+                selectionTrigger.dataset.copy = success ? 'success' : 'error';
+                selectionTrigger.title = success ? strings.copied : strings.copyFailed;
+                selectionTrigger.setAttribute('aria-label', selectionTrigger.title);
+            }
 
             const ICONS = window.GeminiToolbarIcons;
             if (success === true) {

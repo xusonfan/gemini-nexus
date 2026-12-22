@@ -141,6 +141,10 @@ export class AppMessageBridge {
             this.ui.settings.updateCustomSelectionTools(payload);
             return;
         }
+        if (action === 'RESTORE_SELECTION_CLICK_ACTION') {
+            this.ui.settings.updateSelectionClickAction(payload);
+            return;
+        }
         if (action === 'RESTORE_IMAGE_TOOLS') {
             this.ui.settings.updateImageTools(payload);
             return;

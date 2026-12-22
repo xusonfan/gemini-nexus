@@ -2,8 +2,9 @@ import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
 } from '../../shared/config/constants.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
+import { SELECTION_TOOL_STORAGE_KEYS } from '../../shared/settings/selection_tools.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
+import { createLocalStorageRestoreMessages } from './state_messages.js';
 
 function restorePreference(keys, label, handler) {
     chrome.storage.local.get(keys, (result) => {
@@ -34,13 +35,10 @@ export function restoreTextSelectionBlacklist(frame) {
 }
 
 export function restoreCustomSelectionTools(frame) {
-    restorePreference([CUSTOM_SELECTION_TOOLS_STORAGE_KEY], 'custom selection tools', (result) => {
-        frame.postMessage({
-            action: 'RESTORE_CUSTOM_SELECTION_TOOLS',
-            payload: Array.isArray(result[CUSTOM_SELECTION_TOOLS_STORAGE_KEY])
-                ? result[CUSTOM_SELECTION_TOOLS_STORAGE_KEY]
-                : [],
-        });
+    restorePreference(SELECTION_TOOL_STORAGE_KEYS, 'custom selection tools', (result) => {
+        createLocalStorageRestoreMessages(result, SELECTION_TOOL_STORAGE_KEYS).forEach((message) =>
+            frame.postMessage(message)
+        );
     });
 }
 

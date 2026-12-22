@@ -4,7 +4,9 @@ const HELP_BUTTON_TITLES = {
     shortcutDesc: 'Click input and press keys to change. Press Backspace or Delete to disable.',
     explainPageContextDesc:
         'Include current page content when using Explain. Shift still works when this is off.',
-    textSelectionDesc: 'Show floating toolbar when selecting text.',
+    textSelectionDesc: 'Show a dot when you select text.',
+    selectionClickActionDesc:
+        'Hovering over the dot always opens the toolbar. Fix Grammar only works in editable text.',
     textSelectionBlacklistDesc: 'Disable the text selection toolbar on matching sites.',
     customSelectionToolsDesc: 'Add your own selection toolbar prompts.',
     imageToolsToggleDesc: 'Show the AI button when hovering over images.',

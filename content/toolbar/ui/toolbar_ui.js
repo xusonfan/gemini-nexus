@@ -156,6 +156,7 @@
         _disposeRuntimeComponents() {
             // Persist the latest debounced window size before tearing down.
             this.flushWindowDimensions();
+            clearTimeout(this.copySelectionTimer);
             // Language changes rebuild the view. Release document listeners and observers first.
             if (this.events && typeof this.events.disconnect === 'function') {
                 try {
@@ -301,6 +302,35 @@
 
         setCustomSelectionTools(tools) {
             this.customSelectionTools?.setTools(tools);
+            this.refreshSelectionClickAction();
+        }
+
+        setSelectionClickAction(value) {
+            this.selectionClickAction = getConfig().normalizeSelectionClickAction(value);
+            this.refreshSelectionClickAction();
+        }
+
+        refreshSelectionClickAction() {
+            const widget = this.view?.widgetView;
+            if (!widget) return;
+            const action = this.selectionClickAction || 'expand';
+            if (action.startsWith('custom:')) {
+                const tool = this.customSelectionTools
+                    .getEnabledTools()
+                    .find((item) => `custom:${item.id}` === action);
+                if (!tool) return widget.setQuickAction(null);
+                return widget.setQuickAction(tool.name, (event) =>
+                    this.actionsDelegate.triggerAction(event, 'custom_selection_tool', tool)
+                );
+            }
+
+            // 与工具栏按钮共用可用性判断，非编辑区域的语法修正回退为展开。
+            const entry = getConfig().SELECTION_TOOLBAR_ACTIONS.find(([, id]) => id === action);
+            const button = entry && this.view.elements.buttons[entry[0]];
+            if (!button || button.classList.contains('hidden')) return widget.setQuickAction(null);
+            widget.setQuickAction(button.title || button.dataset.tooltip, (event) =>
+                this.actionsDelegate.triggerAction(event, action)
+            );
         }
 
         setGeneratedImageWatermarkRemovalEnabled(enabled) {
@@ -377,6 +407,7 @@
         }
 
         show(rect, mousePoint) {
+            this.refreshSelectionClickAction();
             this.view.showToolbar(rect, mousePoint);
         }
 
@@ -600,8 +631,9 @@
         }
 
         showCopySelectionFeedback(success) {
+            clearTimeout(this.copySelectionTimer);
             this.view.toggleCopySelectionIcon(success);
-            setTimeout(() => {
+            this.copySelectionTimer = setTimeout(() => {
                 this.view.toggleCopySelectionIcon(null);
             }, 2000);
         }

@@ -24,6 +24,18 @@ describe('AppMessageBridge settings restore', () => {
         expect(app.handleIncomingMessage).not.toHaveBeenCalled();
     });
 
+    it('将启动时排队的划词单击动作交给设置控制器', () => {
+        const bridge = new AppMessageBridge();
+        const settings = { updateSelectionClickAction: vi.fn() };
+        bridge.handleMessage({
+            source: window.parent,
+            data: { action: 'RESTORE_SELECTION_CLICK_ACTION', payload: 'custom:formal' },
+        });
+        bridge.setUI({ settings });
+        bridge.setApp({});
+        expect(settings.updateSelectionClickAction).toHaveBeenCalledWith('custom:formal');
+    });
+
     it('opens the embedded settings modal when requested by the sidepanel host', () => {
         const bridge = new AppMessageBridge();
         const ui = {

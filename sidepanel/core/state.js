@@ -2,7 +2,7 @@ import { saveSidePanelSessionBinding } from './bridge_storage.js';
 import { CONNECTION_STORAGE_KEYS } from '../../shared/settings/connection.js';
 import { WEB_AVAILABILITY_KEYS } from '../../shared/models/web_models.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
+import { SELECTION_TOOL_STORAGE_KEYS } from '../../shared/settings/selection_tools.js';
 import {
     createInitialRestoreMessages,
     createLocalStorageRestoreMessages,
@@ -112,7 +112,7 @@ export class StateManager {
                 'geminiSidePanelScope',
                 'geminiTextSelectionEnabled',
                 'geminiTextSelectionBlacklist',
-                CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
+                ...SELECTION_TOOL_STORAGE_KEYS,
                 'geminiImageToolsEnabled',
                 'geminiImageToolsBlacklist',
                 'geminiGeneratedImageWatermarkRemovalEnabled',

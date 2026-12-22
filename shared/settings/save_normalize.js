@@ -2,6 +2,7 @@ import {
     DEFAULT_SIDE_PANEL_SCOPE,
     DEFAULT_CONTEXT_MODE,
     normalizeContextRecentTurns,
+    normalizeSelectionClickAction,
     normalizeShortcutDefaults,
 } from '../config/constants.js';
 import { createConnectionStorageUpdate } from './connection.js';
@@ -105,6 +106,7 @@ export function createSettingsFormUpdate({ general, context, connection }) {
             general.textSelectionBlacklist
         ),
         ...createSettingsStorageUpdate('SAVE_CUSTOM_SELECTION_TOOLS', general.customSelectionTools),
+        geminiSelectionClickAction: normalizeSelectionClickAction(general.selectionClickAction),
         ...createSettingsStorageUpdate('SAVE_IMAGE_TOOLS', general.imageToolsEnabled),
         ...createSettingsStorageUpdate('SAVE_IMAGE_TOOLS_BLACKLIST', general.imageToolsBlacklist),
         ...createSettingsStorageUpdate(
